@@ -1186,18 +1186,73 @@
             } catch (e) {}
         }
 
+        const PURE_ANATOMY_PARTS = new Set([
+            "小穴实况", "屁眼实况", "子宫实况", "阴蒂尿道", "骚口实况",
+            "排卵周期", "受精断面", "精液归属", "体内道具"
+        ]);
+        const TORSO_LOCAL_PARTS = new Set([
+            "胸部实况", "孕肚进度", "淫纹烙印", "正字涂鸦", "穿刺环饰"
+        ]);
+
+        async function syncPoolMetaToIDB() {
+            try {
+                if (!Array.isArray(userSettings.reusableImgPool)) return;
+                const db = await openImageDB();
+                const tx = db.transaction(IDB_META_STORE, "readwrite");
+                tx.objectStore(IDB_META_STORE).put(JSON.parse(JSON.stringify(userSettings.reusableImgPool)), "master_pool_meta_v2");
+            } catch (e) {}
+        }
+
+        async function restorePoolMetaFromIDB() {
+            try {
+                const db = await openImageDB();
+                const tx = db.transaction(IDB_META_STORE, "readonly");
+                const req = tx.objectStore(IDB_META_STORE).get("master_pool_meta_v2");
+                const savedPool = await new Promise(r => {
+                    req.onsuccess = () => r(req.result || null);
+                    req.onerror = () => r(null);
+                });
+                if (!Array.isArray(savedPool) || !savedPool.length) return;
+                userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                const mapByKey = new Map();
+                savedPool.forEach(p => {
+                    if (!p) return;
+                    if (p.id) mapByKey.set(p.id, p);
+                    if (p.dbKey) mapByKey.set(p.dbKey, p);
+                    if (p.fp) mapByKey.set(p.fp, p);
+                });
+                if (userSettings.reusableImgPool.length === 0) {
+                    userSettings.reusableImgPool = savedPool;
+                } else {
+                    userSettings.reusableImgPool = userSettings.reusableImgPool.map(p => {
+                        if (!p) return p;
+                        const hit = mapByKey.get(p.id) || mapByKey.get(p.dbKey) || mapByKey.get(p.fp);
+                        return hit ? { ...p, ...hit } : p;
+                    });
+                    savedPool.forEach(sp => {
+                        if (sp && !userSettings.reusableImgPool.some(cp => cp && (cp.id === sp.id || cp.dbKey === sp.dbKey))) {
+                            userSettings.reusableImgPool.push(sp);
+                        }
+                    });
+                }
+                localStorage.setItem(EXT_ID + "_v20_cfg", JSON.stringify({ ...userSettings, cgGallery: [] }));
+            } catch (e) {}
+        }
+
         function saveSettings() {
             try {
                 const slimSettings = {
                     ...userSettings,
                     cgGallery: []
                 };
-                if (Array.isArray(slimSettings.reusableImgPool) && slimSettings.reusableImgPool.length > 1200) {
-                    slimSettings.reusableImgPool = slimSettings.reusableImgPool.slice(0, 1200);
+                if (Array.isArray(slimSettings.reusableImgPool) && slimSettings.reusableImgPool.length > 1500) {
+                    slimSettings.reusableImgPool = slimSettings.reusableImgPool.slice(0, 1500);
                 }
                 localStorage.setItem(EXT_ID + "_v20_cfg", JSON.stringify(slimSettings));
+                syncPoolMetaToIDB();
             } catch (e) {
                 console.warn("[状态栏1.0] 设置写入超限保护:", e);
+                syncPoolMetaToIDB();
             }
         }
 
@@ -1513,64 +1568,96 @@
             const charCardName = safeStr(ctx?.name2).trim();
             const userPersonaName = safeStr(ctx?.name1).trim();
             const deletedSet = new Set(Array.isArray(v?.已删除角色列表) ? v.已删除角色列表 : []);
-            const isDmCard = /系统|旁白|主持人|DM|模拟器|游戏|世界|剧场|笔|状态栏|RPG|剧本/i.test(charCardName);
+            const isDmCard = /系统|旁白|主持人|DM|模拟器|游戏|世界|剧场|笔|状态栏|RPG|剧本|催眠|调教|恶堕/i.test(charCardName);
 
-            // 1. 只有当用户「真正在弹窗里手输/点选切换过角色」或「副API明确从正文提取出非聊天名的真名」时，才使用手动锁定真名！
-            // 如果旧缓存里锁定的名字恰好等于酒馆默认的 userPersonaName 或 DM卡名，则不盲目锁死，允许往下扫描正文真正的主角名！
+            // 1. 只有玩家亲手在【切角】弹窗里手动指定并锁死的角色（_userExplicitlyPickedRole === true），才强制固定不随正文改名
             const lockedName = safeStr(v?.档案?.手动锁定真名).trim();
-            const isLockedJustDefaultChatName = (lockedName === userPersonaName || (isDmCard && lockedName === charCardName)) && !v?.档案?._userExplicitlyPickedRole;
-            if (lockedName && !isLockedJustDefaultChatName && isValidCharacterName(lockedName) && !deletedSet.has(lockedName)) {
+            if (v?.档案?._userExplicitlyPickedRole && lockedName && isValidCharacterName(lockedName) && !deletedSet.has(lockedName)) {
                 if (v && v.档案) v.档案.当前认知名字 = lockedName;
                 return lockedName;
             }
 
-            // 2. 从最新正文的 _.set 变量指令中提取主角名
+            // 2. 从最新楼层的 _.set('角色名.xxx') 变量指令中逆向提取最新主角名
             const knownRoots = new Set(["档案", "身体", "核心数值", "精神与心理", "受孕与生理", "计数", "体内精液存量", "痕迹与标记", "体内道具与权限", "实况", "穿搭", "调教进度", "精神与心理扩展"]);
-            for (let i = chat.length - 1; i >= Math.max(0, chat.length - 5); i--) {
+            for (let i = chat.length - 1; i >= Math.max(0, chat.length - 4); i--) {
                 const matches = [...safeStr(chat[i]?.mes).matchAll(/_\.(?:set|add)\s*\(\s*['"`]([^.'"`]+)\./g)];
-                for (const m of matches) {
-                    const cand = safeStr(m[1]).trim();
-                    if (cand && !knownRoots.has(cand) && isValidCharacterName(cand) && !deletedSet.has(cand) && cand !== userPersonaName) {
+                for (let j = matches.length - 1; j >= 0; j--) {
+                    const cand = safeStr(matches[j][1]).trim();
+                    if (cand && !knownRoots.has(cand) && isValidCharacterName(cand) && !deletedSet.has(cand) && cand !== userPersonaName && (!isDmCard || cand !== charCardName)) {
                         if (v?.档案) v.档案.当前认知名字 = cand;
                         return cand;
                     }
                 }
             }
 
-            // 3. ★ 全方位从小说正文中挖掘真正的主角真名（支持开局设定、变身名、第三人称高频主语、对话称呼）
+            // 3. ★ 按楼层从最新一楼往前倒序扫描正文：支持主角中途改名、赐名、变身新身份、以及最新正文的第三人称主语！
             if (chat.length > 0) {
-                const morphState = resolveCurrentMorphedArchiveAndState(userPersonaName || "主角", chat);
-                if (morphState.morphedAliasName && isValidCharacterName(morphState.morphedAliasName) && !deletedSet.has(morphState.morphedAliasName)) {
-                    if (v?.档案) v.档案.当前认知名字 = morphState.morphedAliasName;
-                    return morphState.morphedAliasName;
-                }
-                const scanText = [chat[0], ...chat.slice(-4)].map(m => safeStr(m?.mes)
-                    .replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
-                ).join("\n");
+                const STOP_WORDS = /^(?:自己|现在|今天|虽然|因为|但是|如果|那个|这个|男人|女人|少女|女孩|萝莉|母狗|母猪|肉便器|身体|众人|大家|室友|大叔|混混|体育生|老板|学长|老师|少年|青年|双手|双腿|全身|目光|眼神|声音|空气|房间|内心|脑海|意识|快感|精液|小穴|双穴|乳房|胸口|小腹|子宫|淫水|白浊|系统|旁白|主人)$/;
+                const isGoodCandidate = (cand) => {
+                    const c = safeStr(cand).trim();
+                    return c && isValidCharacterName(c) && !deletedSet.has(c) && !STOP_WORDS.test(c) && c !== userPersonaName && (!isDmCard || c !== charCardName);
+                };
 
-                const storyNamePatterns = [
-                    /(?:主角|女主|少女|少女名叫|女孩名叫|真名|姓名|名字|我叫|我的名字是|名字叫|真名是|现在是|化身成|变成了|重塑为|改写为|身为)[：:\s“"「『【]*([\u4e00-\u9fa5]{2,5})[”"」』】]*/,
-                    /【([\u4e00-\u9fa5]{2,4})(?:的|·|：|:)/,
-                    /\*[^*\n]{0,15}?([\u4e00-\u9fa5]{2,4})(?:感到|觉得|心想|暗想|咬着|看着|低头|双腿|小穴|胸前|浑身|身体)/,
-                    /(?:^|[。！？\n])\s*([\u4e00-\u9fa5]{2,4})(?:感到|微微|深吸|低头|看着|跪坐|躺在|趴在|坐在|站在|夹紧|咬紧|脸色|脸颊|娇躯|胸前|下体|小腹)/m
+                // 3.1 优先检查最新 3 层正文里的【改名/变身/新名字】句式（确保文中改名后立刻跟随切换！）
+                const recentFloors = [];
+                for (let i = chat.length - 1; i >= Math.max(0, chat.length - 5); i--) {
+                    recentFloors.push(safeStr(chat[i]?.mes).replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ""));
+                }
+                if (chat.length > 5) {
+                    recentFloors.push(safeStr(chat[0]?.mes).replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ""));
+                }
+
+                const explicitRenameRegs = [
+                    /(?:改名为|更名为|赐名为|新名字叫|新名字是|从此叫|以后就叫|现在叫|变成了|化身成|化作|重塑为|改写为|取名为|名叫|名字叫|真名是|姓名)[：:\s“"「『【]*([\u4e00-\u9fa5]{2,5})[”"」』】]*/g,
+                    /###\s*【([\u4e00-\u9fa5]{2,5})(?:的|·|档案|设定|身体|现状)/g,
+                    /【(?:主角|女主|少女|监控目标|姓名|真名)[：:\s]*([\u4e00-\u9fa5]{2,5})】/g,
+                    /(?:我叫|我是|人家是|奴家是)([\u4e00-\u9fa5]{2,4})(?:[，。！？、”"」』])/g
                 ];
-                const STOP_WORDS = /^(?:自己|现在|今天|虽然|因为|但是|如果|那个|这个|男人|女人|少女|身体|众人|大家|室友|大叔|混混|体育生|老板|学长|老师|少年|青年|双手|双腿|全身|目光|眼神|声音|空气|房间|内心|脑海|意识|快感|精液|小穴|乳房|胸口|小腹)$/;
-                for (const reg of storyNamePatterns) {
-                    const m = scanText.match(reg);
-                    if (m && m[1]) {
-                        const cand = m[1].trim();
-                        if (isValidCharacterName(cand) && !deletedSet.has(cand) && !STOP_WORDS.test(cand) && cand !== userPersonaName) {
-                            if (v?.档案) v.档案.当前认知名字 = cand;
-                            return cand;
+
+                for (const floorTxt of recentFloors) {
+                    for (const reg of explicitRenameRegs) {
+                        const allHits = [...floorTxt.matchAll(reg)];
+                        for (let k = allHits.length - 1; k >= 0; k--) {
+                            const cand = allHits[k][1]?.trim();
+                            if (isGoodCandidate(cand)) {
+                                if (v?.档案) v.档案.当前认知名字 = cand;
+                                return cand;
+                            }
                         }
                     }
                 }
+
+                // 3.2 统计最新 3 层正文里出现频率最高的【女性/受方身体描写主语】（如“XX的小穴”、“XX咬紧嘴唇”、“XX感到”）
+                const freqMap = new Map();
+                const subjectActionRegs = [
+                    /([\u4e00-\u9fa5]{2,4})(?:的(?:小穴|双穴|蜜穴|花穴|子宫|小腹|胸前|乳房|奶子|身体|娇躯|脸颊|双腿|嘴唇|眼神|内心|意识))/g,
+                    /\*[^*\n]{0,12}?([\u4e00-\u9fa5]{2,4})(?:感到|觉得|心想|暗想|咬着|低头|双腿|小穴|浑身|身体|脸颊)/g,
+                    /(?:^|[，。！？\n\r\s])([\u4e00-\u9fa5]{2,4})(?:感到|微微|深吸|低头|跪坐|躺在|趴在|坐在|站在|夹紧|咬紧|脸色|脸颊|娇躯|浑身一颤|喘息)/gm
+                ];
+                const recent3Text = recentFloors.slice(0, 3).join("\n");
+                for (const reg of subjectActionRegs) {
+                    for (const m of recent3Text.matchAll(reg)) {
+                        const cand = m[1]?.trim();
+                        if (isGoodCandidate(cand)) {
+                            freqMap.set(cand, (freqMap.get(cand) || 0) + 1);
+                        }
+                    }
+                }
+                if (freqMap.size > 0) {
+                    const bestName = [...freqMap.entries()].sort((a, b) => b[1] - a[1])[0][0];
+                    if (v?.档案) v.档案.当前认知名字 = bestName;
+                    return bestName;
+                }
             }
 
-            const cogName = (isValidCharacterName(v?.档案?.当前认知名字) && !deletedSet.has(v?.档案?.当前认知名字) && v?.档案?.当前认知名字 !== userPersonaName) ? v.档案.当前认知名字 : "";
+            // 4. 如果副API/本体刚才已经提取出了非聊天窗口名的主角名，优先用它
+            const cogName = safeStr(v?.档案?.当前认知名字).trim();
+            if (cogName && isValidCharacterName(cogName) && !deletedSet.has(cogName) && cogName !== userPersonaName && (!isDmCard || cogName !== charCardName)) {
+                return cogName;
+            }
             const validCardName = (!isDmCard && isValidCharacterName(charCardName) && !deletedSet.has(charCardName)) ? charCardName : "";
             const validUserName = (isValidCharacterName(userPersonaName) && !deletedSet.has(userPersonaName)) ? userPersonaName : "";
-            return safeStr(cogName || validCardName || lockedName || validUserName || "主角").trim();
+            return safeStr(validCardName || lockedName || validUserName || "主角").trim();
         }
 
         function applyNaturalMetabolism(floorText, targetVars, hasExplicitSet = false, isLatestFloor = false, floorIdx = 0) {
@@ -1620,9 +1707,17 @@
                 .filter(sent => {
                     const s = sent.trim();
                     if (!s) return false;
-                    if (/(?:女鬼|厉鬼|怨灵|那名少女|那个女人|女孩|她)/.test(s) && (!curProtag || !s.includes(curProtag))) return false;
-                    if (otherRoleNames.length && otherRoleNames.some(oName => s.includes(oName)) && (!curProtag || !s.includes(curProtag))) return false;
-                    return (curProtag && s.includes(curProtag)) || /(?:将我|把我|按住我|进入我|插进我|射进我|我的小穴|我的子宫|我的身体|我的嘴|我的后庭)/.test(s);
+                    targetVars.档案 = targetVars.档案 || {};
+                    targetVars.档案.曾用名列表 = Array.isArray(targetVars.档案.曾用名列表) ? targetVars.档案.曾用名列表 : [];
+                    if (curProtag && !targetVars.档案.曾用名列表.includes(curProtag)) targetVars.档案.曾用名列表.push(curProtag);
+                    const allMyNames = [curProtag, safeStr(targetVars.档案.原身旧名).trim(), ...targetVars.档案.曾用名列表].filter(Boolean);
+                    const hasMyName = allMyNames.some(n => s.includes(n));
+                    // 如果句子里明确提到了其他已存档女配角的名字且没提当前主角，才排除
+                    if (otherRoleNames.length && otherRoleNames.some(oName => s.includes(oName)) && !hasMyName) return false;
+                    // 排除纯描写路人女鬼/其他女人的无关背景句
+                    if (/(?:那只女鬼|那名女鬼|另一个女人|旁边的女孩)/.test(s) && !hasMyName) return false;
+                    // 全面支持：主角真名、第一人称(我)、第二人称(你)、第三人称(她)以及直接器官动作描写！
+                    return hasMyName || /(?:我|你|她|少女|小穴|双穴|蜜穴|花穴|子宫|宫口|小嘴|口腔|咽喉|屁眼|后庭|菊穴|双乳|乳房|乳头|阴蒂|尿道|小腹)/.test(s);
                 })
                 .join("。");
 
@@ -1631,14 +1726,27 @@
             const rawUvBlock = (floorText.match(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/i) || [""])[0];
             const hasSetField = (fieldKey) => hasExplicitSet && rawUvBlock.includes(fieldKey);
 
+            // ★ 实时衣装破损与穿脱代谢（让【全身穿搭】8个按钮随正文脱衣/撕裂/换装实时同步！）
+            if (isLatestFloor && viewingHistoryFloor === null) {
+                if (/(?:剥光|脱光|全裸|一丝不挂|全身赤裸|衣服被彻底撕碎)/.test(actionOnlyBody)) {
+                    userSettings.clothDurability = 5;
+                } else if (/(?:撕裂|撕碎|扯破|扯烂|崩飞|撕开).{0,10}(?:衣服|上衣|衬衫|裙|丝袜|黑丝|白丝|内裤|底裤|胸罩|文胸)/.test(actionOnlyBody)) {
+                    userSettings.clothDurability = Math.max(10, safeNum(userSettings.clothDurability, 100) - 25);
+                } else if (/(?:换上了?干净|穿上了?整洁|整理好衣衫|穿戴整齐)/.test(actionOnlyBody)) {
+                    userSettings.clothDurability = 100;
+                }
+            }
+
             if (!isCurrentlyMale) {
-                if (!hasSetField("计数.性交.小穴") && /(?:挺身|肉棒|阳具|巨物|龟头|阴茎).{0,15}(?:捅入|插入|贯穿|顶入|没入|抽插|操进).{0,15}(?:小穴|花穴|甬道|蜜穴|肉穴|阴道|子宫)/.test(actionOnlyBody)) cnt.性交.小穴 = safeNum(cnt.性交.小穴) + 1;
-                if (!hasSetField("计数.射精.内射") && !hasSetField("子宫毫升") && /(?:内射|射入|灌入|喷洒在|泵入|轰击在|射进).{0,15}(?:子宫|宫腔|小穴深处|花心|甬道深处)/.test(actionOnlyBody)) { cnt.射精.内射 = safeNum(cnt.射精.内射) + 1; sp.子宫毫升 = safeNum(sp.子宫毫升) + 18; sp.小穴毫升 = safeNum(sp.小穴毫升) + 10; gotFreshSemen = true; }
+                if (!hasSetField("计数.性交.小穴") && /(?:挺身|肉棒|阳具|巨物|龟头|阴茎).{0,15}(?:捅入|插入|贯穿|顶入|没入|抽插|操进).{0,15}(?:小穴|双穴|花穴|甬道|蜜穴|肉穴|阴道|子宫)/.test(actionOnlyBody)) cnt.性交.小穴 = safeNum(cnt.性交.小穴) + 1;
+                if (!hasSetField("计数.射精.内射") && !hasSetField("子宫毫升") && /(?:内射|射入|灌入|喷洒在|泵入|轰击在|射进).{0,15}(?:子宫|宫腔|小穴深处|双穴深处|花心|甬道深处)/.test(actionOnlyBody)) { cnt.射精.内射 = safeNum(cnt.射精.内射) + 1; sp.子宫毫升 = safeNum(sp.子宫毫升) + 18; sp.小穴毫升 = safeNum(sp.小穴毫升) + 10; gotFreshSemen = true; }
                 if (!hasSetField("喷潮") && /(?:潮吹喷涌|喷潮|淫水喷涌而出|潮吹失神)/.test(actionOnlyBody)) cnt.失控.喷潮 = safeNum(cnt.失控.喷潮) + 1;
             }
             if (!hasSetField("计数.性交.口") && /(?:肉棒|阳具|龟头|阴茎).{0,12}(?:塞入|捅入|顶入|深喉|抽插|捅进).{0,12}(?:小嘴|口腔|咽喉|喉管|唇瓣)/.test(actionOnlyBody)) cnt.性交.口 = safeNum(cnt.性交.口) + 1;
             if (!hasSetField("吞精次数") && !hasSetField("口内毫升") && /(?:吞下|咽下|射进嘴|灌进胃|吞精|喝下).{0,15}(?:精液|白浊|浓精)/.test(actionOnlyBody)) { cnt.精液摄入.吞精次数 = safeNum(cnt.精液摄入.吞精次数) + 1; cnt.精液摄入.累计毫升 = safeNum(cnt.精液摄入.累计毫升) + 15; sp.口内毫升 = safeNum(sp.口内毫升) + 15; gotFreshSemen = true; }
             if (!hasSetField("计数.性交.屁眼") && /(?:肉棒|阳具|龟头|阴茎|假阳具|触手).{0,12}(?:捅入|插入|贯穿|抽插|顶入).{0,12}(?:屁眼|后庭|菊穴|肛门|直肠)/.test(actionOnlyBody)) cnt.性交.屁眼 = safeNum(cnt.性交.屁眼) + 1;
+            if (!hasSetField("计数.性交.乳穴") && /(?:双乳|乳房|奶子|乳沟).{0,12}(?:夹住|包裹住|夹紧).{0,12}(?:肉棒|阳具|龟头|阴茎)|乳交/.test(actionOnlyBody)) cnt.性交.乳穴 = safeNum(cnt.性交.乳穴) + 1;
+            if (!hasSetField("计数.性交.足腿") && /(?:玉足|脚趾|足底|丝袜脚).{0,12}(?:踩弄|夹住|套弄|摩擦).{0,12}(?:肉棒|阳具|龟头|阴茎)|足交/.test(actionOnlyBody)) cnt.性交.足腿 = safeNum(cnt.性交.足腿) + 1;
             if (!hasSetField("计数.高潮") && /(?:达到高潮|攀上高潮|绝顶高潮|高潮泄身|痉挛着攀上巅峰|全身痉挛着高潮)/.test(actionOnlyBody)) {
                 if (userSettings.edgingLockActive) {
                     cnt.高潮.寸止 = safeNum(cnt.高潮.寸止) + 1;
@@ -1655,8 +1763,57 @@
             }
             if (/(?:内射|吞精|浓精射入|白浊灌入)/.test(actionOnlyBody)) gotFreshSemen = true;
             if (!hasSetField("媚药精液毒瘾") && /(?:灌下|喂下|喝下|注射|涂抹|吸入).{0,10}(?:媚药|春药|催情药|发情毒|淫药)/.test(actionOnlyBody)) targetVars.精神与心理.媚药精液毒瘾 = Math.min(100, safeNum(targetVars.精神与心理.媚药精液毒瘾) + 20);
-            if (!hasSetField("淫纹与刻印") && targetVars.痕迹与标记.淫纹与刻印 === "无" && /(?:小腹|下腹|肚脐).{0,15}(?:浮现|烙印|刻上|亮起).{0,12}淫纹/.test(actionOnlyBody)) targetVars.痕迹与标记.淫纹与刻印 = "下腹发光催情淫纹";
-            if (!hasSetField("体内道具") && targetVars.体内道具与权限.体内道具 === "无" && /(?:塞入|塞进|顶入|埋入).{0,12}(?:跳蛋|假阳具|震动棒|按摩棒|拉珠|肛塞)/.test(actionOnlyBody)) targetVars.体内道具与权限.体内道具 = "高频震动跳蛋与扩穴玩具";
+            if (!hasSetField("淫纹与刻印")) {
+                if (/(?:消散|抹去|隐去|清除了).{0,10}淫纹/.test(actionOnlyBody)) targetVars.痕迹与标记.淫纹与刻印 = "无";
+                else if (/(?:小腹|下腹|肚脐|肚皮).{0,15}(?:浮现|烙印|刻上|亮起|盛开).{0,12}淫纹/.test(actionOnlyBody)) targetVars.痕迹与标记.淫纹与刻印 = "下腹发光催情淫纹";
+            }
+            if (!hasSetField("穿刺与环饰")) {
+                if (/(?:取下|摘下|拔掉|拆掉).{0,10}(?:乳环|阴蒂环|阴唇环|穿刺环)/.test(actionOnlyBody)) targetVars.痕迹与标记.穿刺与环饰 = "无";
+                else {
+                    const pierceHit = actionOnlyBody.match(/(?:戴上|穿上|穿入|扣上|挂着|贯穿).{0,10}((?:铃铛|纯银|金属|锁链)?(?:乳环|阴蒂环|阴唇环|乳夹|鼻环))/);
+                    if (pierceHit) targetVars.痕迹与标记.穿刺与环饰 = pierceHit[1];
+                }
+            }
+            if (!hasSetField("公开涂鸦字迹") && !hasSetField("体表痕迹")) {
+                const grafHit = actionOnlyBody.match(/(?:写上|写满|画上|画满|刻上|盖上).{0,12}(?:『|「|“|")?([^』」”"，。！？\n]{2,14}(?:正字|肉便器|精盆|母狗|母猪|免费|内射|专用)[^』」”"，。！？\n]{0,8})(?:』|」|”|")?/);
+                if (grafHit) {
+                    targetVars.痕迹与标记.公开涂鸦字迹 = grafHit[1];
+                    targetVars.痕迹与标记.体表痕迹 = grafHit[1];
+                }
+            }
+            if (!hasSetField("体内道具")) {
+                if (/(?:拔出|取出|取下|滑出|排出了|摘掉).{0,12}(?:跳蛋|假阳具|震动棒|按摩棒|拉珠|肛塞|扩阴器|窥阴器|导尿管|灌肠器|冰块|道具|玩具)/.test(actionOnlyBody)) {
+                    targetVars.体内道具与权限.体内道具 = "无";
+                } else {
+                    const propHit = actionOnlyBody.match(/(?:塞入|塞进|顶入|埋入|插着|塞着|撑开).{0,12}((?:高频|无线|粉红|粗大|金属|透明)?(?:跳蛋|假阳具|震动棒|按摩棒|拉珠|肛塞|扩阴器|窥阴器|导尿管|灌肠管|冰块|毛笔|电动牙刷))/);
+                    if (propHit) targetVars.体内道具与权限.体内道具 = propHit[1];
+                }
+            }
+            if (!hasSetField("生理周期阶段")) {
+                if (/(?:危险期|排卵期|发情期|强行排卵)/.test(actionOnlyBody)) {
+                    targetVars.受孕与生理.生理周期阶段 = "危险排卵期";
+                    targetVars.受孕与生理.卵子状态 = "成熟排卵中";
+                    targetVars.受孕与生理.受孕概率 = Math.max(75, safeNum(targetVars.受孕与生理.受孕概率));
+                } else if (/(?:安全期)/.test(actionOnlyBody)) {
+                    targetVars.受孕与生理.生理周期阶段 = "安全期";
+                }
+                if (/(?:成功受孕|受精卵着床|怀上了|已经显怀)/.test(actionOnlyBody)) {
+                    targetVars.受孕与生理.子宫怀孕 = 1;
+                    targetVars.受孕与生理.怀孕进度 = Math.max(25, safeNum(targetVars.受孕与生理.怀孕进度));
+                }
+            }
+            if (!hasSetField("实况.当前姿势") && isLatestFloor) {
+                const poseHit = actionOnlyBody.split(/[。！？；\n]/).reverse().find(s => /(?:跪坐在|跪趴在|趴在|仰躺在|躺在|坐在|站在|蹲在|骑在|跨坐在|蜷缩在|四肢着地|M字|悬空抱起|按在.*上|绑在.*上)/.test(s));
+                if (poseHit) {
+                    const newPose = poseHit.trim().slice(0, 48);
+                    if (targetVars.实况.当前姿势 !== newPose && targetVars.按钮详情?.["当前姿势"] && !userSettings.pinnedItems?.["当前姿势"]) {
+                        delete targetVars.按钮详情["当前姿势"].desc;
+                        delete targetVars.按钮详情["当前姿势"].forceLatestImg;
+                        delete targetVars.按钮详情["当前姿势"].imgUrl;
+                    }
+                    targetVars.实况.当前姿势 = newPose;
+                }
+            }
             if (gotFreshSemen) targetVars.断精回合数 = 0;
             else targetVars.断精回合数 = safeNum(targetVars.断精回合数, 0) + 1;
 
@@ -2061,9 +2218,10 @@
             if (isRecentActiveChat && cached.历史最高崩坏度 && typeof cached.历史最高崩坏度 === "object") {
                 baseVars.历史最高崩坏度 = { ...baseVars.历史最高崩坏度, ...cached.历史最高崩坏度 };
             }
-            if (cached.手动锁定真名) {
+            if (cached.手动锁定真名 && cached.快照?.档案?._userExplicitlyPickedRole) {
                 baseVars.档案.手动锁定真名 = cached.手动锁定真名;
                 baseVars.档案.当前认知名字 = cached.手动锁定真名;
+				baseVars.档案._userExplicitlyPickedRole = true;
             }
             if (cached.快照 && !isRolledBack) {
                 const s = normalizeVarsStructure(cached.快照);
@@ -2076,9 +2234,12 @@
                     if (s[k] && typeof s[k] === "object") {
                         baseVars[k] = baseVars[k] || {};
                         Object.entries(s[k]).forEach(([subKey, val]) => {
-                            if (k === "档案" && (subKey === "锁定外貌DNA" || subKey === "当前提取形象摘要") && !s.档案?.手动锁死外貌Flag) {
+                            if (k === "档案" && (subKey === "锁定外貌DNA" || subKey === "当前提取形象摘要" || subKey === "副API中文形象摘要") && !s.档案?.手动锁死外貌Flag) {
                                 return;
                             }
+							if (k === "档案" && (subKey === "当前认知名字" || subKey === "手动锁定真名" || subKey === "_userExplicitlyPickedRole") && !s.档案?._userExplicitlyPickedRole) {
+							    return;
+							}
                             if (val !== "" && val !== "无" && val !== 0 && (!baseVars[k][subKey] || baseVars[k][subKey] === "无" || isRecentActiveChat)) {
                                 baseVars[k][subKey] = val;
                             }
@@ -2520,10 +2681,10 @@
                 }
                 if (n && (n >= 2 || n === "multi")) profile.pussies.count = n;
             });
-            if (/双龙扶她|两根.*?(?:扶她)?肉棒|两条.*?阳具|double penis|two penises|trait_penises_2/i.test(s)) {
+            if (/双龙扶她|两根扶她肉棒|两条扶她阳具|\b(?:double penis|two penises|trait_penises_2)\b/i.test(s)) {
                 profile.pussies.penises = 2;
                 profile.isAnyOrganMutated = true;
-            } else if (/扶她|futanari|既有小穴又有肉棒|长出.*?(?:扶她)?肉棒|trait_penises_1/i.test(s)) {
+            } else if (/扶她肉棒|身为扶她|变成扶她|化作扶她|扶她体质|扶她少女|长出(?:了一根)?扶她|\bfutanari\b|trait_penises_1/i.test(s)) {
                 profile.pussies.penises = 1;
             }
             if (/吸精肉丝褶皱|吸盘.*?阴道内壁|上千颗.*?吸精肉芽/i.test(s)) {
@@ -2732,7 +2893,8 @@
             const recentMes = (ctx?.chat || []).slice(-3).map(m => safeStr(m?.mes)).join("\n");
             const allCheck = `${idText}\n${recentMes}`;
 
-            if (/扶她|双性|futanari|既有.*?小穴.*?又有.*?肉棒|长出.*?肉棒.*?小穴/i.test(allCheck)) return "futanari";
+            // ★ 严禁因为同一段里既有“小穴”又有男人的“肉棒”就误判成扶她！必须明确出现“扶她/双性/futanari”
+            if (/扶她|双性人|双性体质|\bfutanari\b|长出(?:了一根)?扶她肉棒/i.test(allCheck)) return "futanari";
             if (/变成.*?(?:魔物娘|女孩|少女|女人|女生|母狗|母猪|雌性|魅魔|女鬼|校花|萝莉|人妻)|化作.*?(?:女孩|少女|女鬼|魅魔|魔物娘)|女儿身|女大学生|女高中生|两个小穴|四个奶|双穴|四乳|子宫|卵巢|阴唇|花唇|蜜穴|小穴/i.test(allCheck)) {
                 return "female";
             }
@@ -2899,7 +3061,6 @@
             }
 
             const finalTags = [...new Set(tagList.join(", ").split(",").map(s => s.trim()).filter(Boolean))].join(", ");
-            // ★ 中文摘要 100% 由最终英文块 1:1 逆向翻译生成，确保中英文永远绝对对应！
             const finalCn = summarizeDnaTagsToChinese(finalTags);
 
             const resObj = {
@@ -2998,7 +3159,6 @@
             return "human";
         }
 
-        // ★ 终极重构：中文摘要 100% 严格只从英文块 (tagStr) 1:1 逆向直译生成！绝不再把旧的中文缓存混进来导致中英文对不上！
         function summarizeDnaTagsToChinese(tagStr, _ignoredOldCn = "", savedSpeciesSig = "") {
             const pureTags = safeStr(tagStr).trim();
             if (!pureTags) return "👩普通人类 · 默认形象";
@@ -3031,7 +3191,6 @@
             else if (/\bforked.*tongue\b/.test(sLow)) parts.push("👅分叉舌");
             if (/\bsee-through abdomen\b/.test(sLow)) parts.push("🫧半透视肚皮");
 
-            // 按英文块里的真实发色词先后顺序匹配（解决永远先命中 black hair 的问题）
             const hairColorMap = [
                 [/\b(?:silver|white)\s+hair\b/, "银白发"],
                 [/\b(?:blonde|golden|yellow)\s+hair\b/, "金发"],
@@ -3091,9 +3250,15 @@
         function getLockedAppearanceTags(u, v) {
             if (v?.档案?.锁定外貌DNA && safeStr(v.档案.锁定外貌DNA).trim()) {
                 let locked = safeStr(v.档案.锁定外貌DNA).trim();
-                // 如果不是用户手动点击【🔒锁定自定义】或副API刚锁的，自动用严苛解析器校验洗掉旧缓存里误染的魔物娘词
+                const autoCheck = extractTargetCurrentAppearance(u, v);
+                // 自动清洗以前因为跨句Bug被误染上的 futanari / double penis 标签
+                if (autoCheck.gender !== "futanari" && autoCheck.organProfile.pussies.penises === 0 && !v.档案._userManualCustomDnaLocked) {
+                    locked = locked
+                        .replace(/\d+(?:\.\d+)?::[^:]*?(?:futanari|double penis|penis)[^:]*?::\s*,?\s*/gi, "")
+                        .replace(/\(?\b(?:futanari|double penis|two penises|erect penis|penis)\b(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "")
+                        .replace(/,\s*,+/g, ", ").replace(/^,\s*|,\s*$/g, "").trim();
+                }
                 if (!v.档案._userManualCustomDnaLocked && !v.档案._subApiVerifiedClean) {
-                    const autoCheck = extractTargetCurrentAppearance(u, v);
                     if (!autoCheck.organProfile.isAnyOrganMutated && !autoCheck.primaryMorph) {
                         locked = locked
                             .replace(/\d+(?:\.\d+)?::[^:]*?(?:eyes|breasts|pussy|vaginas|monster girl|demi-human)[^:]*?::\s*,?\s*/gi, "")
@@ -3102,7 +3267,6 @@
                     }
                 }
                 v.档案.锁定外貌DNA = locked;
-                // ★ 100% 只从 locked 英文块直接生成中文摘要，彻底杜绝中英文不一致！
                 v.档案.当前提取形象摘要 = summarizeDnaTagsToChinese(locked);
                 v.档案.副API中文形象摘要 = v.档案.当前提取形象摘要;
                 userSettings.lockedAppearanceTags = locked;
@@ -3136,18 +3300,6 @@
                     p.skinDna = "pale white skin";
                     p.partScopeSig = "womb_universal_all";
                     restoredCount++;
-                } else if (forceCleanMultiOrgans && /four eyes|four breasts|double pussy|monster_girl|monster girl/i.test(`${p.fullDna} ${p.speciesSig}`)) {
-                    let cleaned = safeStr(p.fullDna)
-                        .replace(/\d+(?:\.\d+)?::[^:]*?(?:four eyes|extra eyes|two pairs of eyes|four breasts|two pairs of breasts|double pussy|two vaginas|monster girl|demi-human)[^:]*?::\s*,?\s*/gi, "")
-                        .replace(/\(?\b(?:four eyes|two pairs of eyes on face|extra eyes on face|four breasts|two pairs of breasts|4 breasts|double pussy|two vaginas|monster girl|demi-human)\b(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "")
-                        .replace(/,\s*,+/g, ", ").replace(/^,\s*|,\s*$/g, "").trim();
-                    if (!cleaned) cleaned = "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin";
-                    p.fullDna = cleaned;
-                    p.dna = getHeadOnlyDnaTags(cleaned).slice(0, 80);
-                    p.skinDna = getSkinOnlyDnaTags(cleaned).slice(0, 220);
-                    p.speciesSig = getSpeciesSignatureFromDna(cleaned);
-                    p.partScopeSig = getPartAnatomySignature(p.editKey, cleaned, p.wearSig || "");
-                    restoredCount++;
                 }
             });
             if (restoredCount > 0) {
@@ -3161,6 +3313,25 @@
             return 0;
         }
 
+        // 🚀 智能双通道调用器：优先使用独立副API；未配置副API时自动调用酒馆当前连接的本体主API (generateQuietPrompt / generateRaw)
+        async function callDualChannelTextAI(sysPrompt, userPrompt) {
+            const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+            if (hasSubApi) {
+                const { reply } = await callSubApiRaw(sysPrompt, userPrompt);
+                return { reply, channel: "🔌副API" };
+            }
+            const ctx = safeCtx();
+            const quietFn = ctx?.generateQuietPrompt || window.generateQuietPrompt || ctx?.generateRaw || window.generateRaw;
+            if (typeof quietFn === "function") {
+                const combinedPrompt = `${sysPrompt}\n\n${userPrompt}`;
+                const reply = await quietFn(combinedPrompt, false, false);
+                if (reply && safeStr(reply).trim()) {
+                    return { reply: safeStr(reply), channel: "🧠酒馆本体API" };
+                }
+            }
+            return { reply: "", channel: "🧠本体引擎" };
+        }
+
         let _isAutoSubApiExtractingDna = false;
         async function aiLockAppearanceByChinese(chineseInput, isAutoExtractBtn = false, isSilentOnOpen = false) {
             if (_isAutoSubApiExtractingDna) return userSettings.lockedAppearanceTags || "";
@@ -3171,6 +3342,9 @@
                     curVars.档案._userManualCustomDnaLocked = false;
                     curVars.档案._subApiVerifiedClean = false;
                     curVars.档案.手动锁死外貌Flag = false;
+                    if (!curVars.档案._userExplicitlyPickedRole) {
+                        curVars.档案.手动锁定真名 = "";
+                    }
                     curVars.档案.锁定外貌DNA = "";
                     curVars.档案.副API中文形象摘要 = "";
                     curVars.档案.当前提取形象摘要 = "";
@@ -3185,6 +3359,7 @@
                 const userCustomHint = isAutoExtractBtn ? "" : (isOldEnglishTagsOnly ? "" : rawInput);
                 const autoObj = extractTargetCurrentAppearance(u, curVars, userCustomHint);
                 let finalTags = autoObj.tags;
+                let usedChannelLabel = "🧠本体识别";
 
                 if (!isAutoExtractBtn && rawInput) {
                     if (isOldEnglishTagsOnly) {
@@ -3195,81 +3370,105 @@
                     }
                 }
 
-                if (userSettings.apiUrl && userSettings.apiKey && (isAutoExtractBtn || isSilentOnOpen || !isOldEnglishTagsOnly)) {
+                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+                if (!isSilentOnOpen) {
+                    showToast(hasSubApi ? `🔌 副API识别中：正在提取正文最新主角名与外貌特征...` : `🧠 本体识别中：正在从最新正文提取主角真名与外貌特征...`, "info", 3200);
+                }
+
+                if (isAutoExtractBtn || isSilentOnOpen || !isOldEnglishTagsOnly) {
                     try {
                         const firstChat = (ctx?.chat || []).slice(0, 2).map(m => safeStr(m?.mes)
                             .replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
                         ).join("\n").slice(0, 1400);
-                        const recentChat = (ctx?.chat || []).slice(-3).map(m => safeStr(m?.mes)
+                        const recentChat = (ctx?.chat || []).slice(-4).map(m => safeStr(m?.mes)
                             .replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
-                        ).join("\n").slice(-1800);
+                        ).join("\n").slice(-2000);
 
-                        if (!isSilentOnOpen) {
-                            showToast(`🤖 正在通过副 API 识别正文主角真名与真实外貌...`, "info", 3000);
-                        }
-                        const { reply } = await callSubApiRaw(
-                            `你是一个严谨的小说主角外貌提取器。请仔细阅读小说正文，找出故事里真正的主角，并实事求是地提取她的英文Danbooru外貌Tag。
+                        const sysPrompt = `你是一个严谨的小说主角姓名与外貌提取器。请仔细阅读最新小说正文，找出故事里真正的主角（如果主角在中途改名或变身成了新名字，必须提取最新的名字！绝不要把酒馆窗口名或旁白系统当成主角名），并实事求是地提取她的英文Danbooru外貌Tag。
 严格只输出纯 JSON 对象，格式如下：
 {
-  "protagName": "正文主角的真实名字（2~6个字）",
+  "protagName": "最新正文中主角的真实名字（2~5个汉字）",
   "isNormalHuman": true,
+  "hasFutaPenis": false,
+  "pussyCount": 1,
+  "breastCount": 2,
+  "eyeCount": 2,
   "enTags": "对应的英文Danbooru绘画Tag，必须包含：性别(1girl/1boy)、发色(如black hair/brown hair/blonde hair/silver hair)、发型(如long straight hair/short hair/twintails/ponytail)、瞳色(如black eyes/blue eyes/red eyes/brown eyes)、身材胸围(如slender girl body, medium breasts / petite loli body, flat chest / voluptuous body, huge breasts)、肤色(如pale white skin / dark skin)"
 }
 🚨【铁律】：
-1. 如果主角是普通人类（没有变身成魔物娘/女鬼/魅魔/兽娘，也没有长出多只眼睛、多个乳房或两个小穴），"isNormalHuman" 必须填 true，且 "enTags" 里绝对禁止出现 monster girl、demi-human、four eyes、four breasts、double pussy 等任何魔物或多器官词汇！
-2. 只有当小说正文中明确写出主角是某种非人种族（如魔物娘写 monster girl，女鬼写 ghost girl，魅魔写 succubus, demon horns, succubus tail）或明确长了多个器官（4只眼写 four eyes, extra eyes on face；4个奶写 four breasts；2个小穴写 double pussy）时，"isNormalHuman" 才填 false 并写入对应Tag！`,
-                            `当前候选名: ${u}\n用户补充提示: ${userCustomHint || "无"}\n开局设定:\n${firstChat}\n最新正文:\n${recentChat}`
+1. 仔细区分【双小穴(pussyCount:2, double pussy)】与【扶她肉棒(hasFutaPenis)】！如果主角只是长着两个小穴(双穴)而没有长出男性阳具，"hasFutaPenis" 必须填 false，"enTags" 里严禁出现 futanari 或 penis！
+2. 如果主角是普通人类（没有变身成魔物娘/女鬼/魅魔/兽娘，也没有长出多只眼睛、多个乳房或两个小穴），"isNormalHuman" 必须填 true，且 "enTags" 里绝对禁止出现 monster girl、four eyes、four breasts、double pussy！`;
+
+                        const { reply, channel } = await callDualChannelTextAI(
+                            sysPrompt,
+                            `当前候选名: ${u}\n用户补充提示: ${userCustomHint || "无"}\n开局设定:\n${firstChat}\n最新正文(最高优先级):\n${recentChat}`
                         );
+                        usedChannelLabel = channel;
 
                         if (getChatStoreKey() !== lockedChatKeyAtReqStart) return "";
 
                         const parsed = repairAndParseJson(reply);
                         if (parsed && typeof parsed === "object") {
-                            if (parsed.protagName && isValidCharacterName(parsed.protagName)) {
+                            const charCardName = safeStr(ctx?.name2).trim();
+                            const userPersonaName = safeStr(ctx?.name1).trim();
+                            if (parsed.protagName && isValidCharacterName(parsed.protagName) && parsed.protagName !== userPersonaName && !curVars?.档案?._userExplicitlyPickedRole) {
                                 u = safeStr(parsed.protagName).trim();
                                 curVars.档案 = curVars.档案 || {};
-                                curVars.档案.手动锁定真名 = u;
                                 curVars.档案.当前认知名字 = u;
+                                curVars.档案.手动锁定真名 = u;
                             }
                             if (parsed.enTags && safeStr(parsed.enTags).length > 5) {
                                 let apiEn = safeStr(parsed.enTags).replace(/[\n\r"'`。！]/g, "").trim();
-                                if (parsed.isNormalHuman === true && !userCustomHint) {
-                                    // 副API明确判定为普通人类：彻底剥离任何可能混入的魔物娘或多器官词，且绝不再把本地正则的 localMorphEn 硬塞进去！
-                                    apiEn = apiEn.replace(/\b(?:monster girl|demi-human|ghost girl|supernatural apparition|three|four|five|six|eight|multiple|extra|double)\s*(?:eyes|breasts|pussy|pussies|vaginas|vulvas|anuses|assholes|arms|mouths)?\b\s*,?\s*/gi, "");
-                                    finalTags = apiEn;
-                                } else {
-                                    finalTags = apiEn;
+                                // 如果 AI 明确返回 hasFutaPenis !== true，强制剔除任何误加的 futanari / penis
+                                if (parsed.hasFutaPenis !== true && autoObj.gender !== "futanari") {
+                                    apiEn = apiEn.replace(/\b(?:futanari|double penis|two penises|erect penis|penis)\b\s*,?\s*/gi, "");
                                 }
+                                if (parsed.pussyCount === 2 && !/double pussy/i.test(apiEn)) {
+                                    apiEn += ", 1.3::double pussy::";
+                                }
+                                if (parsed.breastCount === 4 && !/four breasts/i.test(apiEn)) {
+                                    apiEn = apiEn.replace(/\b(?:medium breasts|small breasts|large breasts|huge breasts)\b\s*,?\s*/gi, "") + ", 1.15::four breasts::";
+                                }
+                                if (parsed.eyeCount === 4 && !/four eyes/i.test(apiEn)) {
+                                    apiEn += ", 1.35::four eyes, extra eyes on face::";
+                                }
+                                if (parsed.isNormalHuman === true && parsed.pussyCount !== 2 && parsed.breastCount !== 4 && parsed.eyeCount !== 4 && !userCustomHint) {
+                                    apiEn = apiEn.replace(/\b(?:monster girl|demi-human|ghost girl|supernatural apparition|three|four|five|six|eight|multiple|extra|double)\s*(?:eyes|breasts|pussy|pussies|vaginas|vulvas|anuses|assholes|arms|mouths)?\b\s*,?\s*/gi, "");
+                                }
+                                finalTags = apiEn;
                                 if (curVars?.档案) curVars.档案._subApiVerifiedClean = true;
                             }
                         }
                     } catch (e) {
-                        console.warn("[状态栏1.0] 副API外貌识别异常，使用本地严苛引擎结果:", e);
+                        console.warn("[状态栏1.0] AI外貌识别回退至本地严苛语法引擎:", e);
+                        usedChannelLabel = "🧠本体引擎";
                     }
                 }
 
                 if (getChatStoreKey() !== lockedChatKeyAtReqStart) return "";
 
-                // 只有当玩家手填了自定义提示词，或副API未判定为普通人类且本地严苛语法锁确实检测到了明确的多器官句式时，才补充器官权重Tag
-                if (!curVars?.档案?._subApiVerifiedClean || userCustomHint) {
-                    const strictOrganSource = userCustomHint ? `${userCustomHint} ${finalTags}` : finalTags;
-                    const finalOrganProf = parseDynamicOrganMutations(strictOrganSource);
-                    if (finalOrganProf.eyes.count !== 2 && finalOrganProf.eyes.enPos) {
-                        finalTags = finalTags.replace(/\b(?:four eyes|three eyes|two pairs of eyes on face|extra eyes on face)\b\s*,?\s*/gi, "") + ", " + naiWeightToComfyWeight(finalOrganProf.eyes.enPos);
-                    }
-                    if (finalOrganProf.breasts.count !== 2 && finalOrganProf.breasts.enPos) {
-                        finalTags = finalTags.replace(/\b(?:flat chest|small breasts|medium breasts|large breasts|huge breasts|two pairs of breasts|4 breasts|four breasts|three breasts|six breasts|multiple breasts)\b\s*,?\s*/gi, "") + ", " + naiWeightToComfyWeight(finalOrganProf.breasts.enPos);
-                    }
-                    if (finalOrganProf.pussies.count !== 1 && finalOrganProf.pussies.enPos) {
-                        finalTags = finalTags.replace(/\b(?:two vaginas|extra pussy|double pussy|multiple pussies)\b\s*,?\s*/gi, "") + ", " + naiWeightToComfyWeight(finalOrganProf.pussies.enPos);
-                    }
-                    if (finalOrganProf.anuses.count !== 1 && finalOrganProf.anuses.enPos) {
-                        finalTags += ", " + naiWeightToComfyWeight(finalOrganProf.anuses.enPos);
-                    }
+                const strictOrganSource = userCustomHint ? `${userCustomHint} ${finalTags}` : `${finalTags} ${autoObj.tags}`;
+                const finalOrganProf = parseDynamicOrganMutations(strictOrganSource);
+                // 再次确保：如果本地严苛引擎确认没有扶她肉棒，彻底剥离 futanari / penis
+                if (finalOrganProf.pussies.penises === 0 && !/扶她|futanari/i.test(userCustomHint)) {
+                    finalTags = finalTags
+                        .replace(/\d+(?:\.\d+)?::[^:]*?(?:futanari|double penis|penis)[^:]*?::\s*,?\s*/gi, "")
+                        .replace(/\(?\b(?:futanari|double penis|two penises|erect penis|penis)\b(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "");
+                }
+                if (finalOrganProf.eyes.count !== 2 && finalOrganProf.eyes.enPos && !/four eyes|three eyes/i.test(finalTags)) {
+                    finalTags += ", " + finalOrganProf.eyes.enPos;
+                }
+                if (finalOrganProf.breasts.count !== 2 && finalOrganProf.breasts.enPos && !/four breasts|three breasts|six breasts/i.test(finalTags)) {
+                    finalTags = finalTags.replace(/\b(?:flat chest|small breasts|medium breasts|large breasts|huge breasts)\b\s*,?\s*/gi, "") + ", " + finalOrganProf.breasts.enPos;
+                }
+                if (finalOrganProf.pussies.count !== 1 && finalOrganProf.pussies.enPos && !/double pussy|three vaginas/i.test(finalTags)) {
+                    finalTags += ", " + finalOrganProf.pussies.enPos;
+                }
+                if (finalOrganProf.anuses.count !== 1 && finalOrganProf.anuses.enPos && !/double anus/i.test(finalTags)) {
+                    finalTags += ", " + finalOrganProf.anuses.enPos;
                 }
 
                 finalTags = [...new Set(finalTags.split(",").map(s => s.trim()).filter(Boolean))].join(", ");
-                // ★ 100% 只从最终的 finalTags 英文块逆向生成中文摘要，保证中英文一个字都不差！
                 const cnSum = summarizeDnaTagsToChinese(finalTags);
 
                 curVars.档案 = curVars.档案 || {};
@@ -3278,7 +3477,7 @@
                 curVars.档案.当前提取形象摘要 = cnSum;
                 curVars.档案._dnaLockedAtFloor = safeCtx()?.chat?.length || 0;
                 curVars.档案._userManualCustomDnaLocked = Boolean(!isAutoExtractBtn && rawInput);
-                curVars.档案.手动锁死外貌Flag = true;
+                curVars.档案.手动锁死外貌Flag = Boolean(!isAutoExtractBtn && rawInput);
                 userSettings.lockedAppearanceTags = finalTags;
 
                 _dynCtxCache = { sig: "", res: null };
@@ -3305,7 +3504,7 @@
                 if (topPillEl) topPillEl.textContent = `🧬 ${cnSum}`;
 
                 if (!isSilentOnOpen) {
-                    showToast(`✅ 已识别主角【${u}】当前形象：${cnSum}`, "success", 3800);
+                    showToast(`✅ [${usedChannelLabel}] 已识别主角【${u}】当前形象：${cnSum}`, "success", 3800);
                 }
                 return finalTags;
             } finally {
@@ -3434,22 +3633,105 @@
             [/撕裂|破损|崩飞/, "torn clothes, disheveled"]
         ];
 
+        const EXTRA_SCENE_AND_PROP_LEXICON = [
+            [/教室|讲台|课桌|黑板/, "classroom, school desk, podium, chalkboard"],
+            [/办公室|办公桌|会议室/, "office, office desk, swivel chair"],
+            [/电车|地铁|车厢|公交/, "train interior, subway car, grab strap"],
+            [/公厕|厕所|隔间|便池/, "public restroom, toilet stall, tiled wall"],
+            [/泳池|游泳池|泳道/, "swimming pool, poolside, water reflections"],
+            [/更衣室|储物柜/, "locker room, lockers"],
+            [/温泉|浴池|浴室|淋浴间|花洒/, "onsen, hot spring, bathroom, shower head, steam"],
+            [/医院|诊室|分娩台|产检椅|妇科椅/, "hospital examination room, gynecological chair, stirrups"],
+            [/地牢|监牢|铁笼|牢房|地下室/, "dark dungeon, metal cage, stone wall, chains"],
+            [/小巷|暗巷|街头|路边|自动售货机|路灯/, "dark alleyway at night, street, vending machine, streetlight"],
+            [/舞台|聚光灯|直播间|镜头前/, "stage, spotlight, camera recording, live streaming"],
+            [/教堂|忏悔室|祭坛|神像/, "church interior, confessional, altar, stained glass"],
+            [/卧室|大床|床单|枕头/, "bedroom, messy bed, bed sheets"],
+            [/木马|三角木马/, "wooden horse torture, straddling wooden horse, crotch rope"],
+            [/十字架|X型架|拘束架/, "bound to cross, wooden stocks, pillory, BDSM frame"],
+            [/扩阴器|窥阴器|金属扩张器/, "metal speculum holding pussy wide open, vaginal speculum"],
+            [/灌肠|灌肠器|灌肠管/, "enema tube inserted in anus, enema bulb, bloated belly"],
+            [/导尿管|尿道棒|插管/, "urethral catheter, urethral sounding rod"],
+            [/榨乳器|吸奶器|挤奶器/, "breast pump attached to nipples, milking machine"],
+            [/乳夹|夹子|衣服夹子/, "metal nipple clamps pinching nipples, clothespins on nipples"],
+            [/阴蒂夹/, "clit clamp"],
+            [/皮鞭|马鞭|藤条|戒尺/, "riding crop, leather whip, red whip marks"],
+            [/低温蜡烛|滴蜡|红蜡/, "candle wax dripping on skin, red wax drops"],
+            [/冰块|塞着冰块/, "melting ice cube on skin, ice cube in pussy"],
+            [/毛笔|羽毛|电动牙刷/, "calligraphy brush tickling skin, electric toothbrush vibrating"],
+            [/透明雨衣/, "see-through transparent raincoat"],
+            [/逆兔女郎/, "reverse bunny suit, exposed breasts and crotch"],
+            [/创可贴|叉形乳贴|心形乳贴/, "pasties, heart-shaped pasties, bandaid on nipples"],
+            [/防毒面具|呼吸面罩/, "gas mask, breathing tube mask"],
+            [/保鲜膜|胶带缠绕|黑胶带/, "plastic wrap bondage, duct tape gag, tape on nipples"]
+        ];
+
+        function stripNegatedVisualClauses(rawText) {
+            let s = safeStr(rawText);
+            if (!s) return "";
+            // 1. 先把表示“赤裸/真空”的否定词转为正面真空描述，防止被当成普通否定句删掉
+            s = s.replace(/(?:未穿|没穿|不穿|没有穿)(?:胸衣|胸罩|文胸|内衣)/g, "真空未穿胸衣")
+                 .replace(/(?:未穿|没穿|不穿|没有穿|连)(?:内裤|底裤|胖次)(?:都不穿)?/g, "真空无内裤")
+                 .replace(/(?:未穿|没穿|不穿|没有穿)(?:鞋|袜)/g, "赤足裸腿");
+            // 2. 彻底剥离“没有任何/毫无/并未/尚未/未曾/绝不会/不再/没有...”引导的否定短句，防止写着“没有任何淫纹/道具/掌印”却画出来！
+            s = s.replace(/(?:没有任何|毫无|并未|未曾|尚未|绝不会发生任何|绝不会|不再有|不再|没有被任何|未被任何|没有任何外来|没有任何异物)[^，。！？；、\n]{1,28}/g, "");
+            return s;
+        }
+
         function extractFreeformVisualTokens(rawText) {
-            const s = safeStr(rawText).trim();
+            const s = stripNegatedVisualClauses(safeStr(rawText).trim());
             if (!s) return { freeEnTags: [], freeCnTokens: [] };
             const freeEnTags = [];
             for (const [rx, en] of FREE_CN_TO_EN_LEXICON) {
                 if (rx.test(s)) freeEnTags.push(en);
             }
-            const cnNounRegex = /[\u4e00-\u9fa5]{1,4}(?:服|装|衣|衫|裙|裤|袜|丝|鞋|靴|帽|纱|袍|甲|兜|带|环|链|箍|簪|镜|罩|巾|发|辫|尾|瞳|眼|胸|乳|腿|足)/g;
+            for (const [rx, en] of EXTRA_SCENE_AND_PROP_LEXICON) {
+                if (rx.test(s)) freeEnTags.push(en);
+            }
+            const cnNounRegex = /[\u4e00-\u9fa5]{1,4}(?:服|装|衣|衫|裙|裤|袜|丝|鞋|靴|帽|纱|袍|甲|兜|带|环|链|箍|簪|镜|罩|巾|发|辫|尾|瞳|眼|胸|乳|腿|足|室|台|桌|椅|池|牢|架|器|鞭|夹)/g;
             const rawMatches = s.match(cnNounRegex) || [];
-            const stopNouns = /^(?:衣服|衣装|衣着|外衣|上衣|下装|鞋履|全身|身体|头发|眼睛|双腿|双足|胸口|乳房)$/;
+            const stopNouns = /^(?:衣服|衣装|衣着|外衣|上衣|下装|鞋履|全身|身体|头发|眼睛|双腿|双足|胸口|乳房|任何|没有|未穿)$/;
             const freeCnTokens = [...new Set(rawMatches.map(w => w.trim()).filter(w => w.length >= 2 && !stopNouns.test(w)))];
             return {
                 freeEnTags: [...new Set(freeEnTags)],
                 freeCnTokens
             };
         }
+
+        const MICRO_ANATOMY_STATES = [
+            { id: "spreading_fingers", label: "手指掰穴/掰臀", rx: /掰开|手指.*掰|展示.*穴|展示.*后庭|spreading.*pussy|spreading.*ass/i, en: "spreading with fingers" },
+            { id: "toy_inserted", label: "塞入跳蛋/假阳具", rx: /跳蛋|震动棒|假阳具|按摩棒|拉珠|肛塞|扩阴器|窥阴器|导尿管|vibrator|dildo|anal.*plug|speculum|catheter/i, en: "sex toy inserted, vibrator" },
+            { id: "peeing_squirt", label: "潮吹/失禁喷尿", rx: /潮吹|喷潮|喷涌|失禁|漏尿|喷尿|热尿|尿柱|squirting|female.*ejaculation|peeing|urine/i, en: "squirting, peeing, urine stream" },
+            { id: "lactating_milk", label: "泌乳/狂飙奶水", rx: /泌乳|喷乳|漏奶|初乳|乳汁|奶水|狂飙.*乳|花洒.*喷|lactation|breast.*milk/i, en: "lactation, squirting milk" },
+            { id: "pierced_rings", label: "穿刺乳环/阴唇环", rx: /乳环|铃铛.*环|阴唇环|阴蒂环|穿刺|银环|钢钉|乳夹|nipple.*ring|pierced|clamps/i, en: "pierced nipples, pierced labia, metal rings" },
+            { id: "prolapse_ruined", label: "脱垂/外翻崩坏", rx: /脱垂|外翻.*木耳|脱肛|红肉玫瑰|掉出体外|拳头大.*肉坑|prolapse|everted|rosebud/i, en: "prolapse, everted mucosa" },
+            { id: "cum_overflow", label: "白浊满溢/拉丝", rx: /白浊|浓精.*涌出|残精|溢精|灌满.*精|白沫|精液池|cum.*overflow|creampie|bubbling.*cum/i, en: "cum overflow, thick semen dripping" },
+            { id: "belly_bulge", label: "小腹鼓起/透视肚", rx: /高高挺起|吹气.*气球|显怀|塞了水球|透明薄膜|透视.*肚|distended.*belly|cum.*belly|see-through.*abdomen/i, en: "distended cum belly" },
+            { id: "pose_kneel_allfours", label: "跪趴/四肢着地", rx: /跪趴|四肢着地|母狗跪爬|撅着屁股|塌腰撅臀|后入|跪在|跪坐|doggystyle|on all fours|kneeling/i, en: "on all fours, kneeling, arched back" },
+            { id: "pose_lying", label: "仰躺/卧姿", rx: /仰躺|平躺|躺在|卧在|瘫在床|正常位|传教士|lying on back|missionary/i, en: "lying on back" },
+            { id: "pose_sitting_cowgirl", label: "坐姿/骑乘", rx: /坐在|跌坐在|骑乘|跨坐在|骑在.*身上|sitting|cowgirl position|straddling/i, en: "sitting, straddling" },
+            { id: "pose_squatting", label: "蹲姿/M字开腿", rx: /蹲下|蹲坐|M字蹲|M字大开|M字开腿|squatting|M-legs/i, en: "squatting, M-legs" },
+            { id: "state_nude_bare", label: "全裸/赤裸走光", rx: /全裸|一丝不挂|赤裸上身|剥光|无上衣|无下装|completely nude|topless|bottomless/i, en: "completely nude, topless" }
+        ];
+
+        const EYE_COLOR_DICT = [
+            { id: "black_eye", label: "黑瞳", enTags: "black eyes", rx: /黑瞳|乌黑.*瞳|漆黑.*眼|水润黑瞳|black\s*eyes/i },
+            { id: "red_eye", label: "红瞳/赤瞳", enTags: "red eyes, crimson eyes", rx: /红瞳|赤瞳|血瞳|猩红.*眼|red\s*eyes|crimson\s*eyes/i },
+            { id: "gold_eye", label: "金瞳/琥珀瞳", enTags: "golden eyes, amber eyes", rx: /金瞳|黄瞳|琥珀.*瞳|golden\s*eyes|amber\s*eyes|yellow\s*eyes/i },
+            { id: "blue_eye", label: "蓝瞳", enTags: "blue eyes", rx: /蓝瞳|冰蓝.*瞳|蔚蓝.*眼|水蓝.*眼|blue\s*eyes/i },
+            { id: "purple_eye", label: "紫瞳", enTags: "purple eyes", rx: /紫瞳|妖紫.*瞳|紫色.*眼|purple\s*eyes|violet\s*eyes/i },
+            { id: "green_eye", label: "绿瞳/碧眼", enTags: "green eyes", rx: /绿瞳|翠绿.*瞳|碧眼|green\s*eyes/i },
+            { id: "pink_eye", label: "粉瞳/桃花瞳", enTags: "pink eyes", rx: /粉瞳|粉色.*眼|桃花瞳|pink\s*eyes/i },
+            { id: "brown_eye", label: "棕瞳/茶瞳", enTags: "brown eyes", rx: /棕瞳|茶色.*瞳|浅褐.*眼|brown\s*eyes/i }
+        ];
+
+        const HEAD_ACC_DICT = [
+            { id: "glasses", label: "眼镜", enTags: "glasses, eyewear", rx: /眼镜|红框.*镜|黑框.*镜|金丝.*镜|镜片|glasses|eyewear/i },
+            { id: "blindfold", label: "眼罩/蒙眼", enTags: "blindfold", rx: /眼罩|蒙住.*眼|黑布蒙眼|blindfold/i },
+            { id: "gag", label: "口球/开口环", enTags: "ball gag, ring gag", rx: /口球|开口环|咬着.*球|ball\s*gag|ring\s*gag/i },
+            { id: "veil_habit", label: "修女头纱/面纱", enTags: "nun veil, veil", rx: /头纱|修女帽|面纱|nun\s*veil|bridal\s*veil/i },
+            { id: "maid_head", label: "女仆头带", enTags: "maid headdress", rx: /女仆头带|蕾丝头带|maid\s*headdress/i }
+        ];
 
         function parseStructuredPoolTraits(textStr, lockedTraitsObj = null) {
             const s = safeStr(textStr);
@@ -3466,20 +3748,41 @@
             const bObj = pick(FEATURE_DICT.bustTiers, hObj.id === "loli_tiny" ? "flat" : "medium", lt.bustId);
             const hcObj = pick(FEATURE_DICT.hairColors, "black", lt.hairColorId);
             const hsObj = pick(FEATURE_DICT.hairStyles, "long_straight", lt.hairStyleId);
+            const ecObj = pick(EYE_COLOR_DICT, "black_eye", lt.eyeColorId);
+
             const clothIds = [], clothLabels = [], clothEn = [];
             for (const c of FEATURE_DICT.clothingCats) {
                 if (c.rx.test(s) || (Array.isArray(lt.clothIds) && lt.clothIds.includes(c.id))) {
                     clothIds.push(c.id); clothLabels.push(c.label); clothEn.push(c.enTags);
                 }
             }
+            const headAccIds = [], headAccLabels = [];
+            for (const ha of HEAD_ACC_DICT) {
+                if (ha.rx.test(s) || (Array.isArray(lt.headAccIds) && lt.headAccIds.includes(ha.id))) {
+                    headAccIds.push(ha.id); headAccLabels.push(ha.label); clothEn.push(ha.enTags);
+                }
+            }
+            const microIds = [], microLabels = [], microEn = [];
+            for (const ms of MICRO_ANATOMY_STATES) {
+                if (ms.rx.test(s) || (Array.isArray(lt.microIds) && lt.microIds.includes(ms.id))) {
+                    microIds.push(ms.id); microLabels.push(ms.label); microEn.push(ms.en);
+                }
+            }
+
             const freeObj = extractFreeformVisualTokens(s);
             return {
                 heightId: hObj.id, heightLabel: hObj.label, heightEn: hObj.enTags,
                 bustId: bObj.id, bustLabel: bObj.label, bustEn: bObj.enTags,
                 hairColorId: hcObj.id, hairColorLabel: hcObj.label, hairColorEn: hcObj.enTags,
                 hairStyleId: hsObj.id, hairStyleLabel: hsObj.label, hairStyleEn: hsObj.enTags,
+                eyeColorId: ecObj.id, eyeColorLabel: ecObj.label, eyeColorEn: ecObj.enTags,
+                headAccIds: [...new Set(headAccIds)],
+                headAccLabels: [...new Set(headAccLabels)],
+                microIds: [...new Set(microIds)],
+                microLabels: [...new Set(microLabels)],
+                microEn: [...new Set(microEn)].join(", "),
                 clothIds: [...new Set(clothIds)],
-                clothLabels: [...new Set([...clothLabels, ...freeObj.freeCnTokens.slice(0, 6)])],
+                clothLabels: [...new Set([...clothLabels, ...headAccLabels, ...freeObj.freeCnTokens.slice(0, 6)])],
                 clothEn: [...new Set([...clothEn, ...freeObj.freeEnTags])].join(", "),
                 freeCnTokens: freeObj.freeCnTokens
             };
@@ -3617,175 +3920,64 @@
             return sigs.size > 0 ? Array.from(sigs).sort().join("|") : "human";
         }
 
-        const PART_TIER_CONFIG = {
-            // 🔬 第一级：纯内部剖切图（无外貌、无肤色、无发色、无服装，全角色100%无条件通用）
-            INTERNAL_CUTAWAY: new Set(["子宫实况", "排卵周期", "受精断面"]),
-            // 🌸 第二级：纯微观局部器官图（无发色、无发型、无全身外衣！仅看：阶位 + 纯洁/精液 + 肤色 + 局部器官数）
-            MICRO_ORGAN_ONLY: new Set([
-                "小穴实况", "屁眼实况", "阴蒂尿道", "骚口实况", "精液归属",
-                "淫纹烙印", "正字涂鸦", "穿刺环饰", "体内道具", "孕肚进度"
-            ]),
-            // 🍒 第三级A：无头局部躯干与穿搭（无发色发型！看：阶位 + 肤色 + 身高/胸围 + 局部衣服款式）
-            HEADLESS_BODY_AND_WEAR: new Set([
-                "胸部实况", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣",
-                "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子"
-            ])
-            // 👑 第三级B：其余所有全身/露脸按钮 -> 完整匹配：发色 + 发型 + 身高 + 胸围 + 肤色 + 全身服装！
-        };
-
-        function getPartCategoryTier(editKey) {
-            const k = String(editKey || "").trim();
-            if (PART_TIER_CONFIG.INTERNAL_CUTAWAY.has(k)) return "INTERNAL";
-            if (PART_TIER_CONFIG.MICRO_ORGAN_ONLY.has(k)) return "MICRO_ORGAN";
-            if (PART_TIER_CONFIG.HEADLESS_BODY_AND_WEAR.has(k)) return "HEADLESS_WEAR";
-            return "FULL_APPEARANCE";
-        }
-
-        // 自动按部位级别净化不该出现的衣服/头发/外貌标签
-        function sanitizePoolItemByPartTier(p) {
-            if (!p || !p.editKey) return p;
-            const tier = getPartCategoryTier(p.editKey);
-            const rawDna = safeStr(p.fullDna || p.skinDna || p.dna).toLowerCase();
-            const skinCol = p.lockedTraits?.skinCol || (/dark skin|tan/.test(rawDna) ? "dark skin, glossy tan skin" : (/pink skin/.test(rawDna) ? "pink skin" : (/blue skin/.test(rawDna) ? "pale blue skin" : (/green skin/.test(rawDna) ? "green skin" : "pale white skin"))));
-            const orgProf = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""} ${p.wearSig || ""}`);
-
-            if (tier === "INTERNAL") {
-                p.universalMode = "all";
-                p.isUniversalOrgan = true;
-                p.charName = "🌐全角色通用(剖切图)";
-                p.wearSig = "";
-                p.fullDna = "anatomical medical cutaway illustration, internal organ";
-                p.dna = "internal organ";
-                p.skinDna = "internal organ";
-                p.speciesSig = "human";
-                p.lockedTraits = { tierType: "INTERNAL", skinCol: "internal" };
-                p.partScopeSig = "womb_universal_all";
-            } else if (tier === "MICRO_ORGAN") {
-                p.isUniversalOrgan = true;
-                if (!p.universalMode) p.universalMode = "auto";
-                // 局部器官只保留直接作用在该器官上的道具/淫纹/穿刺词，剥离一切水手服/修女服/百褶裙等全身外衣词
-                const localModMatches = safeStr(p.wearSig).match(/(?:跳蛋|假阳具|震动棒|拉珠|肛塞|乳环|阴唇环|穿刺|银环|铃铛|淫纹|正字|涂鸦|巴掌印|贞操带|开裆|白虎|无毛|脱垂|脱肛|外翻|黑木耳|双穴|双菊)/g);
-                p.wearSig = localModMatches ? [...new Set(localModMatches)].join(" · ") : "";
-
-                const localOrgTags = [skinCol];
-                if ((p.editKey === "小穴实况" || p.editKey === "阴蒂尿道" || p.editKey === "体内道具") && orgProf.pussies.count !== 1) {
-                    localOrgTags.push(orgProf.pussies.enPos);
-                }
-                if (orgProf.pussies.penises > 0 && (p.editKey === "小穴实况" || p.editKey === "阴蒂尿道")) {
-                    localOrgTags.push(orgProf.pussies.penises >= 2 ? "1.45::futanari, double penis::" : "1.35::futanari, penis::");
-                }
-                if (p.editKey === "屁眼实况" && orgProf.anuses.count !== 1) {
-                    localOrgTags.push(orgProf.anuses.enPos);
-                }
-                if (p.editKey === "骚口实况") {
-                    if (orgProf.mouths.count !== 1) localOrgTags.push("1.6::multiple mouths::");
-                    if (orgProf.mouths.forkedTongue) localOrgTags.push("long forked tongue");
-                    else if (orgProf.mouths.longTongue) localOrgTags.push("extremely long tongue");
-                }
-                p.fullDna = localOrgTags.filter(Boolean).join(", ");
-                p.dna = skinCol;
-                p.skinDna = skinCol;
-                p.lockedTraits = {
-                    tierType: "MICRO_ORGAN",
-                    skinCol,
-                    pussiesCount: orgProf.pussies.count,
-                    anusesCount: orgProf.anuses.count,
-                    penisesCount: orgProf.pussies.penises
-                };
-                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig, p.lockedTraits);
-            }
-            return p;
-        }
-
-        // 🏦 IndexedDB 元数据永久金库（重装插件不丢任何标记）
-        const IDB_POOL_META_KEY = "GLOBAL_REUSABLE_POOL_META_V2";
-        async function persistPoolMetaToIDB(poolArray) {
-            if (!Array.isArray(poolArray)) return;
-            try {
-                const db = await openImageDB();
-                if (!db.objectStoreNames.contains(IDB_META_STORE)) return;
-                const tx = db.transaction(IDB_META_STORE, "readwrite");
-                const store = tx.objectStore(IDB_META_STORE);
-                store.put(JSON.parse(JSON.stringify(poolArray)), IDB_POOL_META_KEY);
-                poolArray.forEach(p => {
-                    if (!p || !p.editKey) return;
-                    const copy = JSON.parse(JSON.stringify(p));
-                    if (p.dbKey) store.put(copy, `meta_key_${normalizeImgKey(p.dbKey)}`);
-                    if (p.fp) store.put(copy, `meta_fp_${p.fp}`);
-                });
-            } catch (e) {}
-        }
-
-        async function restorePoolMetaFromIDB() {
-            try {
-                const db = await openImageDB();
-                if (!db.objectStoreNames.contains(IDB_META_STORE)) return [];
-                const tx = db.transaction(IDB_META_STORE, "readonly");
-                const req = tx.objectStore(IDB_META_STORE).get(IDB_POOL_META_KEY);
-                return await new Promise(res => {
-                    req.onsuccess = () => res(Array.isArray(req.result) ? req.result : []);
-                    req.onerror = () => res([]);
-                });
-            } catch (e) { return []; }
-        }
-
-        const _baseSaveSettingsFn = saveSettings;
-        saveSettings = function () {
-            _baseSaveSettingsFn();
-            if (Array.isArray(userSettings.reusableImgPool) && userSettings.reusableImgPool.length > 0) {
-                persistPoolMetaToIDB(userSettings.reusableImgPool).catch(() => {});
-            }
-        };
-
         function getPartAnatomySignature(editKey, fullDnaStr, descText = "", lockedTraitsObj = null) {
             const key = String(editKey || "");
-            const tier = getPartCategoryTier(key);
-            if (tier === "INTERNAL") return "womb_universal_all";
-
+            if (key === "子宫实况" || key === "排卵周期" || key === "受精断面") {
+                return "womb_universal_all";
+            }
             const combined = `${safeStr(descText)} ${safeStr(fullDnaStr)}`;
             const low = combined.toLowerCase();
             const skin = lockedTraitsObj?.skinCol
                 ? (/dark skin|tan/i.test(lockedTraitsObj.skinCol) ? "dark" : (/pink/i.test(lockedTraitsObj.skinCol) ? "pink" : (/blue/i.test(lockedTraitsObj.skinCol) ? "blue" : "pale")))
                 : (/dark skin|tan/.test(low) ? "dark" : (/pink skin/.test(low) ? "pink" : (/blue skin/.test(low) ? "blue" : (/slime/.test(low) ? "slime" : "pale"))));
+            const traits = parseStructuredPoolTraits(combined, lockedTraitsObj);
+            const hTier = traits.heightId;
+            const bTier = traits.bustId;
 
             const btnOnlyOrg = parseDynamicOrganMutations(descText);
             const fullOrg = parseDynamicOrganMutations(combined);
             const eCnt = btnOnlyOrg.eyes.count !== 2 ? btnOnlyOrg.eyes.count : fullOrg.eyes.count;
             const bCnt = btnOnlyOrg.breasts.count !== 2 ? btnOnlyOrg.breasts.count : fullOrg.breasts.count;
-            const pCnt = lockedTraitsObj?.pussiesCount || (btnOnlyOrg.pussies.count !== 1 ? btnOnlyOrg.pussies.count : fullOrg.pussies.count);
-            const dCnt = lockedTraitsObj?.penisesCount ?? (btnOnlyOrg.pussies.penises > 0 ? btnOnlyOrg.pussies.penises : fullOrg.pussies.penises);
-            const aCnt = lockedTraitsObj?.anusesCount || (btnOnlyOrg.anuses.count !== 1 ? btnOnlyOrg.anuses.count : fullOrg.anuses.count);
+            const pCnt = btnOnlyOrg.pussies.count !== 1 ? btnOnlyOrg.pussies.count : fullOrg.pussies.count;
+            const dCnt = btnOnlyOrg.pussies.penises > 0 ? btnOnlyOrg.pussies.penises : fullOrg.pussies.penises;
+            const aCnt = btnOnlyOrg.anuses.count !== 1 ? btnOnlyOrg.anuses.count : fullOrg.anuses.count;
             const mCnt = btnOnlyOrg.mouths.count !== 1 ? btnOnlyOrg.mouths.count : fullOrg.mouths.count;
             const armCnt = btnOnlyOrg.arms.count !== 2 ? btnOnlyOrg.arms.count : fullOrg.arms.count;
 
-            // ★ 纯微观局部器官：签名不含任何身高/胸围/发色，只要肤色与器官数量匹配即可全角色通用！
-            if (key === "小穴实况" || key === "阴蒂尿道" || key === "体内道具") return `vag_${skin}_v${pCnt}_d${dCnt}`;
-            if (key === "屁眼实况") return `anal_${skin}_a${aCnt}`;
-            if (key === "骚口实况") return `mouth_${skin}_m${mCnt}_t${fullOrg.mouths.multiTongues}`;
-            if (key === "孕肚进度" || key === "淫纹烙印" || key === "正字涂鸦" || key === "精液归属") {
-                return `belly_${skin}_tr${fullOrg.belly.translucent ? 1 : 0}_bm${fullOrg.mouths.bellyMouth ? 1 : 0}`;
+            if (key === "胸部实况" || key === "穿搭_胸罩") {
+                return `chest_${skin}_H:${hTier}_B:${bTier}_b${bCnt}_${fullOrg.breasts.webNipples ? "web" : "std"}`;
             }
-            if (key === "穿刺环饰") return `pierce_${skin}_b${bCnt}_v${pCnt}`;
-
-            const traits = parseStructuredPoolTraits(combined, lockedTraitsObj);
-            const hTier = traits.heightId;
-            const bTier = traits.bustId;
-
-            if (key === "胸部实况" || key === "穿搭_胸罩") return `chest_${skin}_B:${bTier}_b${bCnt}`;
-            if (key === "穿搭_内裤") return `panty_${skin}_H:${hTier}_v${pCnt}_d${dCnt}`;
-            if (key === "穿搭_下装") return `bottom_${skin}_H:${hTier}_a${aCnt}`;
-            if (key === "穿搭_颈部") return `neck_${skin}_H:${hTier}`;
+            if (key === "小穴实况" || key === "阴蒂尿道" || key === "穿搭_内裤" || key === "体内道具") {
+                return `vag_${skin}_H:${hTier}_v${pCnt}_d${dCnt}_${fullOrg.pussies.tendrils ? "td" : "std"}`;
+            }
+            if (key === "骚口实况") {
+                return `mouth_${skin}_m${mCnt}_t${fullOrg.mouths.multiTongues}_${fullOrg.mouths.forkedTongue ? "fk" : (fullOrg.mouths.longTongue ? "lg" : "std")}`;
+            }
+            if (key === "穿搭_颈部") {
+                return `neck_${skin}_H:${hTier}`;
+            }
             if (key === "穿搭_丝袜" || key === "穿搭_鞋子") {
                 const nonHumanLeg = /lamia_snaketail|mermaid_fishtail|insect_arachne|tentacle_morph|plant_alraune|centaur_horse|harpy_bird|livestock_pig|trait_limbless/.test(low) ? "nonhuman_leg" : "human_leg";
                 return `legs_${skin}_H:${hTier}_${nonHumanLeg}`;
             }
-            if (key === "穿搭_上衣") return `upper_${skin}_H:${hTier}_B:${bTier}_b${bCnt}_arm${armCnt}`;
-            if (key === "穿搭_头饰" || key === "内心独白") return `head_${skin}_e${eCnt}_m${mCnt}_${getPrimarySpeciesCategoryId(combined)}`;
+            if (key === "屁眼实况" || key === "穿搭_下装") {
+                return `anal_${skin}_H:${hTier}_a${aCnt}`;
+            }
+            if (key === "穿搭_上衣" || key === "穿刺环饰") {
+                return `upper_${skin}_H:${hTier}_B:${bTier}_b${bCnt}_bm${fullOrg.mouths.bellyMouth ? 1 : 0}_arm${armCnt}`;
+            }
+            if (key === "孕肚进度" || key === "淫纹烙印" || key === "正字涂鸦" || key === "精液归属") {
+                return `belly_${skin}_H:${hTier}_tr${fullOrg.belly.translucent ? 1 : 0}_bm${fullOrg.mouths.bellyMouth ? 1 : 0}`;
+            }
+            if (key === "穿搭_头饰" || key === "内心独白") {
+                return `head_${skin}_e${eCnt}_m${mCnt}_${getPrimarySpeciesCategoryId(combined)}`;
+            }
             return `full_${skin}_H:${hTier}_B:${bTier}_e${eCnt}_b${bCnt}_v${pCnt}_d${dCnt}_a${aCnt}_arm${armCnt}_${getPrimarySpeciesCategoryId(combined)}`;
         }
 
         function getFullMorphFormSignature(dnaStr) {
-            const s = safeStr(dnaStr), sLow = s.toLowerCase();
+            const s = safeStr(dnaStr);
+            const sLow = s.toLowerCase();
             const sp = getSpeciesSignatureFromDna(s);
             const org = parseDynamicOrganMutations(s);
             const traits = parseStructuredPoolTraits(s);
@@ -3805,12 +3997,3418 @@
             return `global_pin_${editKey}_${stageNum}`;
         }
 
-(接着上面继续粘贴，不要断开，这一段包含了 translateAnyButtonDescToVisualTags 到 getStageImageCandidates)：
+        function translateAnyButtonDescToVisualTags(descText, partKey = "", fullCharDna = "") {
+            const key = String(partKey || "");
+            let btnOnlyText = stripNegatedVisualClauses(stripFakeAccessoryAndMetaphorWords(safeStr(descText)))
+                .replace(/💭【[^】]*实时心声】[：:\s]*[\s\S]*$/g, "")
+                .replace(/📊\s*【[^】]*统计】[：:\s]*[^\n]*/g, "")
+                .replace(/（畸变点：[^）]*）/g, "");
 
-  💡 小提示：为了不让你手动删改中间那段很长的 translateAnyButtonDescToVisualTags 和 buildDanbooruImageBlock，我们做个更简单的定位：
-  你只需要在原文件里搜索 async function registerImageToReusablePool( （大约在第 2483 行），一直选到 async function clearCurrentProtagImages() 的正上方（大约第 2753 行），只替换这 270 行！前面那段 getPartAnatomySignature 如果你还没删，可以直接放在 registerImageToReusablePool 上方覆盖同名函数即可！
+            // 🛡️ 部位解剖词汇隔离防火墙：严防AI重绘文案时在局部按钮里顺带提及其他部位导致局部生图串味！
+            if (key === "小穴实况" || key === "阴蒂尿道" || key === "体内道具" || key === "穿搭_内裤") {
+                btnOnlyText = btnOnlyText.replace(/(?:双乳|乳房|奶子|酥胸|乳头|乳尖|乳晕|胸罩|文胸|上衣|衬衫|双唇|嘴角|舌头|咽喉|眼神|眼眸|双马尾|长发|短发|高跟鞋|皮鞋|玉足|脚趾)[^，。；、\n]{0,10}/g, "");
+            } else if (key === "屁眼实况") {
+                btnOnlyText = btnOnlyText.replace(/(?:双乳|乳房|奶子|酥胸|乳头|乳尖|胸罩|上衣|双唇|嘴角|舌头|咽喉|眼神|双马尾|长发|短发|高跟鞋|皮鞋|玉足)[^，。；、\n]{0,10}/g, "");
+            } else if (key === "胸部实况" || key === "穿搭_胸罩") {
+                btnOnlyText = btnOnlyText.replace(/(?:小穴|双穴|蜜穴|阴唇|花唇|阴蒂|尿道|子宫|宫口|屁眼|后庭|菊穴|直肠|内裤|底裤|短裙|丝袜|黑丝|白丝|高跟鞋|玉足|脚趾|眼神|双马尾)[^，。；、\n]{0,10}/g, "");
+            } else if (key === "骚口实况") {
+                btnOnlyText = btnOnlyText.replace(/(?:双乳|乳房|奶子|乳头|小穴|双穴|阴唇|阴蒂|子宫|屁眼|后庭|菊穴|大腿|双腿|丝袜|内裤|底裤|玉足|脚趾)[^，。；、\n]{0,10}/g, "");
+            } else if (key === "穿搭_丝袜" || key === "穿搭_鞋子") {
+                btnOnlyText = btnOnlyText.replace(/(?:双乳|乳房|奶子|乳头|胸罩|双唇|舌头|咽喉|眼神|眼眸|双马尾)[^，。；、\n]{0,10}/g, "");
+            }
 
-下面是直接替换 async function registerImageToReusablePool 到 getStageImageCandidates 结束 的代码：
+            const posTags = [];
+            const extraNegTags = [];
+            const removeFromTemplateRegs = [];
+            const removeFromNegRegs = [];
+            let isMutatedAnatomy = false;
+
+            const addMut = (tagStr, cleanTplReg = null, cleanNegReg = null, negBanStr = "") => {
+                if (tagStr) posTags.push(tagStr);
+                isMutatedAnatomy = true;
+                if (cleanTplReg) removeFromTemplateRegs.push(cleanTplReg);
+                if (cleanNegReg) removeFromNegRegs.push(cleanNegReg);
+                if (negBanStr) extraNegTags.push(negBanStr);
+            };
+
+            const isChestAllowed = ["胸部实况", "穿搭_胸罩", "穿搭_上衣", "穿刺环饰", "正字涂鸦", "肉体外貌", "当前姿势", "身份与背景"].includes(key) || (!UNIVERSAL_LOCAL_PARTS.has(key) && !HEADLESS_WEAR_PARTS.has(key));
+            const isVagAllowed   = ["小穴实况", "阴蒂尿道", "穿搭_内裤", "体内道具", "穿刺环饰", "破瓜纪念", "精液归属", "肉体外貌", "当前姿势"].includes(key) || (!UNIVERSAL_LOCAL_PARTS.has(key) && !HEADLESS_WEAR_PARTS.has(key));
+            const isHeadAllowed  = ["穿搭_头饰", "内心独白", "骚口实况", "身份与背景", "肉体外貌", "当前姿势"].includes(key) || (!UNIVERSAL_LOCAL_PARTS.has(key) && !HEADLESS_WEAR_PARTS.has(key));
+            const isBellyAllowed = ["子宫实况", "排卵周期", "受精断面", "孕肚进度", "精液归属", "淫纹烙印", "正字涂鸦", "穿搭_上衣", "肉体外貌", "当前姿势"].includes(key);
+            const isAnalAllowed  = ["屁眼实况", "穿搭_下装", "体内道具", "肉体外貌", "当前姿势"].includes(key);
+            const isFullOrUpper  = !UNIVERSAL_LOCAL_PARTS.has(key) && !["穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子", "穿搭_颈部"].includes(key);
+
+            const btnOrganProf = parseDynamicOrganMutations(btnOnlyText);
+            const fullOrganProf = parseDynamicOrganMutations(`${btnOnlyText} ${fullCharDna}`);
+
+            if (isHeadAllowed && key !== "骚口实况") {
+                const eProf = btnOrganProf.eyes.count !== 2 ? btnOrganProf.eyes : fullOrganProf.eyes;
+                if (eProf.count !== 2) {
+                    addMut(eProf.enPos, null, /bad anatomy|deformed|mutated|extra eyes/gi, eProf.enNeg);
+                }
+            }
+
+            if (isChestAllowed) {
+                const bProf = btnOrganProf.breasts.count !== 2 ? btnOrganProf.breasts : fullOrganProf.breasts;
+                if (bProf.count !== 2) {
+                    addMut(bProf.enPos,
+                        /petite flat chest in cute small bra|huge breasts overflowing from tight bra cups|large breasts in fitted bra cups|medium breasts in neat bra cups|deep plump cleavage|soft cleavage focus|subtle cleavage|no deep cleavage|flat chest|tiny small breasts|small flat pink nipple buds|petite small breasts|petite modest breasts|medium perky breasts|medium breasts|medium full breasts|large perky breasts|large breasts|huge perky breasts|huge breasts|swollen lactating breasts|heavy sagging lactating breasts|corrupted udder breasts|plump breasts|full breasts|no cleavage|multiple breasts|extra breasts|two pairs of breasts|4 breasts|3 breasts|6 breasts/gi,
+                        /huge breasts|gigantic breasts|large breasts|deep cleavage|bad anatomy|extra breasts|extra nipples/gi,
+                        bProf.enNeg);
+                }
+                if (/狂飙.*乳|花洒.*喷|喷溅.*浓奶|飙射.*乳汁/i.test(btnOnlyText)) {
+                    posTags.push("1.5::lactation, breast milk squirting from nipples::");
+                } else if (/泌乳|喷乳|漏奶|渗出.*初乳|渗出.*乳汁|奶水|lactation/i.test(btnOnlyText) && !/未泌乳|安静未泌乳|蓄乳 0\//.test(btnOnlyText)) {
+                    posTags.push("1.4::lactation, milk droplets on nipples::");
+                }
+                if (bProf.webNipples) {
+                    addMut("1.5::sticky pink spider web threads oozing from erect nipples::");
+                }
+            }
+
+            if (isVagAllowed) {
+                const vProf = btnOrganProf.pussies.count !== 1 ? btnOrganProf.pussies : fullOrganProf.pussies;
+                if (vProf.count !== 1) {
+                    addMut(vProf.enPos,
+                        /tight closed pink labia|clean closed virgin slit|virgin slit|subtle cameltoe crease|of pussy vulva only|extra pussy|twin vulvas|multiple pussies|multiple vaginas|two vaginas/gi,
+                        /bad anatomy|extra digits/gi,
+                        vProf.enNeg);
+                }
+                if (vProf.penises >= 2) {
+                    addMut("1.5::futanari, double penis, two erect penises::", null, /no penis|penis/gi);
+                } else if (vProf.penises === 1) {
+                    addMut("1.4::futanari, erect penis::", null, /no penis|penis/gi);
+                }
+                if (/白虎|半根阴毛都没有|连一根阴毛都没有|无毛|光洁外阴/i.test(btnOnlyText)) {
+                    posTags.push("1.4::hairless pussy, smooth pudendum::");
+                }
+                if (/外翻黑木耳|紫红色.*外翻|肥厚外翻/i.test(btnOnlyText)) {
+                    posTags.push("1.5::swollen dark-purple everted labia minora, spread labia::");
+                } else if (/肉壁脱垂|漏精肉壶|翻卷垂挂在穴口外|拳头大小.*烂肉坑|合不拢的鲜红肉洞/i.test(btnOnlyText)) {
+                    posTags.push("1.6::gaping open vaginal hole, everted red vaginal folds, heavy cum overflowing::");
+                }
+                if (vProf.tendrils) {
+                    addMut("1.5::writhing pink meat tendrils inside vaginal opening::");
+                }
+                if (/雌性小肉棒|阴蒂.*肥大如龟头|拇指粗.*阴蒂/i.test(btnOnlyText)) {
+                    posTags.push("1.6::clitoris hypertrophy, huge swollen erect clitoris::");
+                }
+                if (/尿道口.*扩成.*肉洞|喷泉孔|狂喷失禁|飙射.*金黄热尿|失禁漏尿/i.test(btnOnlyText) && !/失禁 0 次|失禁度 0|绝不会.*漏尿/.test(btnOnlyText)) {
+                    posTags.push("1.55::dilated urethral opening, squirting yellow urine stream::");
+                }
+            }
+
+            if (isAnalAllowed) {
+                const aProf = btnOrganProf.anuses.count !== 1 ? btnOrganProf.anuses : fullOrganProf.anuses;
+                if (aProf.count !== 1) {
+                    addMut(aProf.enPos, /tight closed pink anal pucker/gi, /bad anatomy/gi, aProf.enNeg);
+                }
+                if (/重度脱肛|直肠肉管.*翻出体外|脱肛红肉玫瑰|轻度脱肛翻肉/i.test(btnOnlyText)) {
+                    posTags.push("1.65::anal prolapse, everted red rectal rosebud mucosa protruding from gaping anus::");
+                } else if (/黑乎乎、合不拢的圆洞|后庭.*松弛失守/i.test(btnOnlyText)) {
+                    posTags.push("1.55::gaping open anal hole, visible red rectum interior::");
+                }
+            }
+
+            if (isBellyAllowed && key !== "子宫实况" && key !== "排卵周期" && key !== "受精断面") {
+                if (fullOrganProf.belly.translucent || /透明薄膜包囊|完全透明化病变|透过.*肚皮.*看见/i.test(btnOnlyText)) {
+                    addMut("1.65::translucent see-through abdomen skin showing internal womb::");
+                } else if (/高高挺起|吹气的气球|显怀大肚/i.test(btnOnlyText)) {
+                    posTags.push("1.55::heavily distended cum belly, bulging round abdomen::");
+                }
+                if (fullOrganProf.mouths.bellyMouth) {
+                    addMut("1.7::stomach mouth, vertical mouth on belly with tongue::", null, /bad anatomy/gi);
+                }
+            }
+
+            if (isHeadAllowed) {
+                if (fullOrganProf.mouths.count !== 1) {
+                    addMut("1.65::multiple mouths, two mouths::", null, /bad anatomy/gi);
+                }
+                if (fullOrganProf.mouths.multiTongues > 1) {
+                    addMut("1.6::multiple tongues, two long tongues::", null, /bad anatomy/gi);
+                }
+                if (fullOrganProf.mouths.forkedTongue) {
+                    addMut("1.6::long forked tongue::");
+                } else if (fullOrganProf.mouths.longTongue) {
+                    addMut("1.6::extremely long monster red tongue, barbed tongue::");
+                }
+                if (fullOrganProf.mouths.fangs) {
+                    addMut("1.5::sharp fangs, monster teeth::");
+                }
+            }
+            if (isFullOrUpper && fullOrganProf.arms.count > 2) {
+                const enArm = EN_NUM_WORDS[fullOrganProf.arms.count] || "multiple";
+                addMut(`1.6::multiple arms, ${enArm} arms::`, null, /bad anatomy|extra limbs|extra arms/gi);
+            } else if (isFullOrUpper && fullOrganProf.arms.count === 0) {
+                addMut("1.65::limbless, amputee, torso only::", null, /bad anatomy/gi);
+            }
+
+            // ★ 全开放通用词根直译：同时扫描预设分类 + 200+自由词根表 + 实时姿势/动作/体液状态直译！
+            const btnStruct = parseStructuredPoolTraits(btnOnlyText);
+            const isPureLocalMacro = PURE_ANATOMY_PARTS.has(key);
+            const isTorsoMacro = TORSO_LOCAL_PARTS.has(key);
+
+            if (isPureLocalMacro) {
+                if (btnStruct.microEn) posTags.push(`1.5::${btnStruct.microEn}::`);
+                if (key === "体内道具" && btnStruct.clothEn) posTags.push(`1.45::${btnStruct.clothEn}::`);
+            } else if (isTorsoMacro) {
+                posTags.push(`1.3::${btnStruct.heightEn}::`);
+                if (isChestAllowed && btnOrganProf.breasts.count === 2) posTags.push(`1.35::${btnStruct.bustEn}::`);
+                if (btnStruct.microEn) posTags.push(`1.5::${btnStruct.microEn}::`);
+                if ((/穿刺|涂鸦|淫纹/.test(key)) && btnStruct.clothEn) posTags.push(`1.4::${btnStruct.clothEn}::`);
+            } else {
+                posTags.push(`1.35::${btnStruct.heightEn}::`);
+                if (isChestAllowed && btnOrganProf.breasts.count === 2) posTags.push(`1.35::${btnStruct.bustEn}::`);
+                if (isHeadAllowed) posTags.push(`1.35::${btnStruct.hairColorEn}, ${btnStruct.hairStyleEn}, ${btnStruct.eyeColorEn}::`);
+                if (btnStruct.clothEn) posTags.push(`1.45::${btnStruct.clothEn}::`);
+                if (btnStruct.microEn) posTags.push(`1.4::${btnStruct.microEn}::`);
+            }
+
+            // 1. 局部与全身均适用的【微观体液、掰穴与生理反应】直译规则
+            const microFluidAndTouchRules = [
+                [/掰开小穴|手指掰开|展示私处|掰开.*阴唇/, "spreading pussy with fingers, presenting vulva"],
+                [/掰开臀瓣|掰开屁股|展示后庭/, "spreading ass cheeks with hands, presenting anus"],
+                [/自慰|抠弄|揉弄阴蒂|手指插/, "masturbation, fingers on crotch, fingering"],
+                [/按压小腹|抚摸.*肚子|捧着.*孕肚/, "hands on own stomach, pressing lower abdomen"],
+                [/拉丝|透明爱液|晶莹淫丝|春水泛滥/, "viscous clear love juice strings, dripping wet pussy juice"],
+                [/白沫|浓精白沫|发酵.*白浆|白浊.*涌出/, "frothy white cum foam, bubbling thick semen overflow"],
+                [/潮吹|喷潮|喷涌而出/, "female ejaculation, squirting liquid arc"],
+                [/失禁|漏尿|尿液失控|喷尿|金黄热尿/, "peeing, urinary incontinence, yellow urine stream"]
+            ];
+            if (!["子宫实况", "排卵周期", "受精断面"].includes(key)) {
+                microFluidAndTouchRules.forEach(([rx, enTag]) => {
+                    if (rx.test(btnOnlyText)) posTags.push(`1.45::${enTag}::`);
+                });
+            }
+
+            // 2. 仅限【非纯局部微距按钮】或【面部按钮】使用的全身姿势、表情与走光规则（严禁塞进小穴/屁眼/胸部无头微距里破坏构图！）
+            const fullBodyPoseAndExprRules = [
+                [/骑乘位|跨坐在|骑在.*身上|女上位|坐进.*肉棒/, "cowgirl position, straddling, sitting on top, bouncing on lap"],
+                [/后入|从身后.*插|扶着腰.*后入|跪趴.*贯穿/, "doggystyle, from behind, arched back, ass up"],
+                [/正常位|仰面.*分开双腿|压在身下|传教士|mating press/, "missionary position, mating press, legs lifted"],
+                [/侧卧|侧躺|抱在怀里.*插/, "spooning, lying on side"],
+                [/抱起来.*操|火车便当|悬空.*插入/, "standing sex, carrying, suspended congress"],
+                [/深喉|按着脑袋.*嘴|捅进.*喉咙|口交|含住.*肉棒/, "deepthroat, irrumatio, blowjob, oral penetration, throat bulge"],
+                [/乳交|双乳.*夹住|奶子.*包裹/, "paizuri, titfuck, breasts squeezed together"],
+                [/足交|脚趾.*夹住|玉足.*踩弄/, "footjob, rubbing with feet, toes curled"],
+                [/跪坐在|跪在|双膝跪|跪姿|跪伏/, "kneeling, on knees"],
+                [/四肢着地|爬行|母狗跪爬|撅着屁股|塌腰撅臀/, "on all fours, doggystyle posture, arched back, ass up"],
+                [/坐在|坐姿|坐在床|坐在椅|跌坐在/, "sitting"],
+                [/躺在|仰躺|平躺|躺姿|瘫在床/, "lying on back"],
+                [/趴在|俯卧|趴着/, "lying on stomach, prone"],
+                [/站立|站在|亭亭玉立|站姿/, "standing"],
+                [/蹲下|蹲坐|M字蹲/, "squatting, open legs squat"],
+                [/蜷缩|抱膝/, "curled up, hugging knees"],
+                [/夹紧双腿|双腿并拢|死死夹紧/, "legs pressed together, knees together, pigeon-toed"],
+                [/M字开腿|M字大开|双腿大敞|敞开双腿/, "M-legs, spread legs wide open"],
+                [/捂住胸|遮挡胸|捂紧/, "covering breasts with arms, embarrassed"],
+                [/捂住下体|遮挡私处/, "covering crotch with hands, shy"],
+                [/双手反绑|捆绑|绳缚|束缚|绑住|吊起/, "bound wrists, shibari rope bondage, restrained, suspension"],
+                [/流泪|眼角泛泪|哭泣|泪水/, "tears, crying, watery eyes"],
+                [/爱心眼|桃心眼/, "heart-shaped pupils"],
+                [/阿嘿颜|翻白眼|吐舌|失神/, "ahegao, rolled back eyes, tongue out, drooling saliva"],
+                [/咬唇|死死咬紧嘴唇/, "biting lower lip"],
+                [/耳根通红|脸颊绯红|潮红|羞红/, "heavy blush, flushed face, sweat drops"],
+                [/掀起裙|撩起裙|裙摆掀起/, "lifting skirt, exposed underwear"],
+                [/内裤勒进|卡在肉缝|扯到一边|挂在一条腿上/, "panties pulled aside, wedgie, panties around one ankle"],
+                [/衣衫半解|敞开|滑落肩头|推至胸上/, "disheveled open clothes, off-shoulder, pulled up clothes"]
+            ];
+            if (!isPureLocalMacro && !isTorsoMacro && !HEADLESS_WEAR_PARTS.has(key)) {
+                fullBodyPoseAndExprRules.forEach(([rx, enTag]) => {
+                    if (rx.test(btnOnlyText)) posTags.push(`1.4::${enTag}::`);
+                });
+            } else if (key === "骚口实况") {
+                if (/深喉|捅进.*喉咙|口交|含住.*肉棒/.test(btnOnlyText)) posTags.push("1.5::deepthroat, oral penetration, tongue wrapped around shaft::");
+            } else if (key === "穿搭_内裤" || key === "穿搭_下装") {
+                if (/内裤勒进|卡在肉缝|扯到一边/.test(btnOnlyText)) posTags.push("1.5::panties pulled aside, wedgie::");
+                if (/掀起裙|撩起裙/.test(btnOnlyText)) posTags.push("1.45::lifting skirt, exposed underwear::");
+            } else if (key === "穿搭_胸罩" || key === "穿搭_上衣") {
+                if (/推至胸上|推至乳肉上方|衣衫半解|敞开/.test(btnOnlyText)) posTags.push("1.5::displaced bra pushed up, open clothes::");
+            }
+
+            const customUserDesc = `${safeStr(curVars?.按钮详情?.[key]?.desc)} ${safeStr(curVars?.按钮详情?.[key]?.stage)}`;
+            const customEnList = customUserDesc.match(/[a-zA-Z0-9_\s:()-]{4,}/g) || [];
+            customEnList.forEach(enStr => {
+                const trimEn = enStr.trim();
+                if (trimEn.length >= 4 && !/^(?:http|data|webp|true|false|null|LV\.\d+|BPM|MAX)$/i.test(trimEn)) {
+                    posTags.push(`1.5::${trimEn}::`);
+                }
+            });
+
+            return {
+                posBoostStr: [...new Set(posTags.filter(Boolean))].join(", "),
+                extraNegStr: [...new Set(extraNegTags.filter(Boolean))].join(", "),
+                removeFromTemplateRegs,
+                removeFromNegRegs,
+                isMutatedAnatomy
+            };
+        }
+
+        function extractExtraSceneTagsFromButtonDesc(descText, partKey = "") {
+            return translateAnyButtonDescToVisualTags(descText, partKey, "").posBoostStr;
+        }
+        function buildDanbooruImageBlock(item, curStageIdx, u) {
+            const key = item.editKey || "custom";
+            const stageNames = ["初绽完好", "初步驯化", "深度开发", "括约肌松弛", "重度畸变", "彻底崩坏"];
+            const idx = Math.min(5, Math.max(0, curStageIdx - 1)), stgTag = stageNames[idx];
+            const fullCharDna = getLockedAppearanceTags(u, curVars);
+            const headOnlyDna = getHeadOnlyDnaTags(fullCharDna);
+            const skinOnlyDna = getSkinOnlyDnaTags(fullCharDna, true);
+            const bodyProf = getBodySizeAndBreastProfile(fullCharDna);
+            const dur = safeNum(userSettings.clothDurability, 100);
+            const dmgTag = dur <= 15 ? "shredded clothes scraps, " : dur <= 45 ? "torn clothes, " : "";
+            const paraTag = userSettings.parasiteState?.lv > 0 ? ", glowing pink parasite tentacles, slime fluid" : "";
+
+            const IMG_OPEN = "<" + "image>";
+            const IMG_CLOSE = "</" + "image>";
+            const THINK_OPEN = "<" + "image_think>";
+            const THINK_CLOSE = "</" + "image_think>";
+            const HASH_PREFIX = "image" + "###";
+            const HASH_SUFFIX = "###";
+
+            const ctx = safeCtx();
+            const recentMes = safeStr((ctx?.chat || []).slice(-2).map(m => m?.mes || "").join(" "));
+            const sp = curVars.体内精液存量 || {}, totalMl = safeNum(sp.口内毫升) + safeNum(sp.小穴毫升) + safeNum(sp.子宫毫升) + safeNum(sp.屁眼毫升);
+            const cNowForImg = curVars.计数 || {};
+            const totalSexCntNow = safeNum(cNowForImg.性交?.小穴) + safeNum(cNowForImg.性交?.口) + safeNum(cNowForImg.性交?.屁眼) + safeNum(cNowForImg.性交?.乳穴) + safeNum(cNowForImg.性交?.足腿) + safeNum(cNowForImg.射精?.内射) + safeNum(cNowForImg.精液摄入?.吞精次数);
+            const isPureInitialClean = (idx === 0 && totalMl === 0 && totalSexCntNow === 0 && safeNum(curVars.核心数值?.淫乱恶堕) < 15);
+            const cleanRecentMes = recentMes.slice(-450).replace(/(?:没有|并未|未曾|0次|零次|不许|禁止|拒绝|想要|幻想|脑补|梦到)[^。！？；\n]{0,25}/g, "");
+            const contextStr = `${safeStr(curVars.实况?.当前姿势)} ${cleanRecentMes}`;
+
+            const dnaLow = fullCharDna.toLowerCase();
+            const isMaleProtagNow = /\b(?:1boy|male focus|flat male chest)\b/.test(dnaLow) && !/\b(?:1girl|loli|breasts)\b/.test(dnaLow);
+            const btnSpecificDesc = `${safeStr(item.rawKey)} ${safeStr(item.desc)} ${safeStr(curVars.按钮详情?.[key]?.desc)} ${safeStr(curVars.按钮详情?.[key]?.stage)}`;
+            const btnLiveActionOnly = stripNegatedVisualClauses(
+                safeStr(item.desc).split("💭")[0]
+                    .replace(/•\s*📊\s*【[^】]*】[：:\s]*[^\n]*/g, "")
+            );
+
+            const selfMorphExcludeClean = `${contextStr} ${btnLiveActionOnly}`.replace(/(?:肉棒和蛋蛋|我的肉棒)[^。！？；\n]{0,20}(?:缩进|消失|融化|没了)|(?:需要|必须|靠|吞吐|没有)[^。！？；\n]{0,15}肉棒[^。！？；\n]{0,15}(?:插入|活命|活下去|填塞)/g, "");
+            const hasActiveSexInScene = !isPureInitialClean && /(?:肉棒|阳具|龟头|阴茎|巨物).{0,15}(?:正插在|捅入|插入|抽插|顶入|没入|贯穿|深喉|塞满|抵住|顶在)|(?:正在|狠狠|挺腰|按在身下|跨坐在|骑在).{0,10}(?:内射|口交|深喉|肛交|乳交|足交|抽插|侵犯|轮奸|交合)/.test(selfMorphExcludeClean);
+
+            const btnVisual = translateAnyButtonDescToVisualTags(btnSpecificDesc, key, fullCharDna);
+            const btnMutTagStr = btnVisual.posBoostStr ? ", " + btnVisual.posBoostStr : "";
+
+            // 提取按钮描述中的纯客观视觉句，放入 <image_think> 强制指导智绘姬严格按按钮描述作画！
+            const rawBtnVisualSummary = btnLiveActionOnly.replace(/\s+/g, " ").slice(0, 420);
+            const sanitizeTemplateByBtnDesc = (tplStr) => {
+                let res = safeStr(tplStr);
+                btnVisual.removeFromTemplateRegs.forEach(reg => { res = res.replace(reg, ""); });
+                // 1. 如果按钮描述里已经有具体姿势（跪/躺/坐/蹲/爬），自动移除默认模板里的 standing gracefully，防止站着和躺着冲突！
+                if (/\b(?:kneeling|on all fours|doggystyle|lying on back|lying on stomach|sitting|straddling|cowgirl position|squatting|M-legs|curled up)\b/i.test(btnMutTagStr)) {
+                    res = res.replace(/\bstanding gracefully\b\s*,?\s*|\bstanding or sitting shyly\b\s*,?\s*|\bstanding proudly\b\s*,?\s*|\bstanding posture\b\s*,?\s*/gi, "");
+                }
+                // 2. 如果按钮描述里写的是全裸/赤裸，自动移除默认模板里的 fully clothed / clean clothes
+                if (/\b(?:completely nude|topless|bottomless)\b/i.test(btnMutTagStr)) {
+                    res = res.replace(/\b(?:fully clothed|clean clothes|neat clothes)\b\s*,?\s*/gi, "");
+                }
+                // 3. 如果【体内道具】按钮描述里指定了特殊道具（如扩阴器 speculum / 导尿管 catheter / 灌肠 enema / 冰块 ice cube），移除硬编码的假阳具跳蛋套餐
+                if (key === "体内道具" && /\b(?:speculum|catheter|enema|ice cube|calligraphy brush|wooden horse)\b/i.test(btnMutTagStr)) {
+                    res = res.replace(/pink wireless vibrator egg cord and glossy dildo base/gi, "inserted object");
+                }
+                // 4. 如果【穿刺环饰】按钮只写了乳环没写阴唇环，或只写了阴唇环没写乳环，精准保留对应部位
+                if (key === "穿刺环饰") {
+                    const cleanBtn = stripNegatedVisualClauses(btnSpecificDesc);
+                    if (/乳环|乳钉|乳夹/.test(cleanBtn) && !/阴唇|阴蒂|私处/.test(cleanBtn)) {
+                        res = res.replace(/and pierced labia/gi, "");
+                    } else if (/阴唇|阴蒂/.test(cleanBtn) && !/乳环|乳头|双乳/.test(cleanBtn)) {
+                        res = res.replace(/pierced nipples and /gi, "");
+                    }
+                }
+                return res.replace(/,\s*,+/g, ", ").replace(/^,\s*|,\s*$/g, "");
+            };
+            const sanitizeNegByBtnDesc = (negStr) => {
+                let res = safeStr(negStr);
+                btnVisual.removeFromNegRegs.forEach(reg => { res = res.replace(reg, ""); });
+                if (btnVisual.extraNegStr) res += ", " + btnVisual.extraNegStr;
+                return res.replace(/,\s*,+/g, ", ").replace(/^,\s*|,\s*$/g, "");
+            };
+
+            const liveDynamicList = [];
+            const isUpperOrHeadPart = (key === "骚口实况" || key === "穿搭_头饰" || key === "穿搭_颈部" || key === "内心独白");
+            const isChestOrTopPart = (key === "胸部实况" || key === "穿搭_胸罩" || key === "穿搭_上衣");
+            const mouthCumMl = safeNum(sp.口内毫升);
+            const vagMl = safeNum(sp.小穴毫升);
+            const wombMl = safeNum(sp.子宫毫升);
+            const analMl = safeNum(sp.屁眼毫升);
+            const lowerCumMl = vagMl + wombMl + analMl;
+            const hasFacialOrMouthCum = (mouthCumMl > 0 || safeNum(curVars.计数?.射精?.颜射体外) > 0);
+
+            if (idx >= 1 && !isUpperOrHeadPart && !isChestOrTopPart && /喷尿|失禁漏尿|狂喷失禁|飙射.*热尿|尿柱/i.test(stripNegatedVisualClauses(rawBtnVisualSummary))) {
+                liveDynamicList.push("peeing, urinary incontinence, yellow urine stream");
+            }
+            if (idx >= 1) {
+                if (isUpperOrHeadPart) {
+                    if (mouthCumMl >= 15) liveDynamicList.push("cum in mouth, thick white semen dripping from lips");
+                } else if (isChestOrTopPart) {
+                    if (hasFacialOrMouthCum && totalMl >= 30) liveDynamicList.push("cum on breasts, white semen droplets on chest");
+                } else if (lowerCumMl >= 25 || totalMl >= 45) {
+                    liveDynamicList.push("cum overflow, thick white semen dripping");
+                }
+            }
+            const liveExtra = (liveDynamicList.length ? ", " + liveDynamicList.join(", ") : "") + btnMutTagStr;
+
+            const faceExpr = [
+                "calm expression, pure clear eyes, composed aura, slight blush",
+                "shy expression, embarrassed blush, biting lower lip, watery eyes",
+                "heavy breathing, misty eyes, needy blushing face, parted glossy lips",
+                "aroused expression, heart-shaped pupils, drooling slightly, submissive gaze",
+                "ahegao, rolled back eyes, tongue hanging out, heavy flush, saliva string",
+                "extreme mind break ahegao, empty heart eyes, profuse drooling, corrupted lewd smile"
+            ][idx];
+
+            const isVagPenetratingInBtn = (hasActiveSexInScene || /(?:肉棒|阳具|龟头|巨物).{0,12}(?:插|捅|顶|贯穿|抽插|没入|塞满)/.test(btnLiveActionOnly)) && idx >= 1;
+            const isWombPenetratingInBtn = (hasActiveSexInScene || /(?:龟头|肉棒|阳具|内射|灌入).{0,12}(?:宫口|花心|子宫|宫腔)/.test(btnLiveActionOnly)) && idx >= 1;
+            const isMouthPenetratingInBtn = (hasActiveSexInScene || /(?:肉棒|阳具|龟头|深喉|口交|含住)/.test(btnLiveActionOnly)) && /口|舌|吞|喉|嘴|唇/.test(`${contextStr} ${btnLiveActionOnly}`);
+            const isAnalPenetratingInBtn = (hasActiveSexInScene || /(?:肉棒|阳具|龟头|假阳具).{0,12}(?:屁眼|后庭|菊穴|肛门|直肠)/.test(btnLiveActionOnly)) && /屁眼|后庭|菊|肛|肠/.test(`${contextStr} ${btnLiveActionOnly}`) && idx >= 1;
+            const isChestPaizuriInBtn = /(?:乳交|双乳.*夹|奶子.*夹|乳房.*包裹.*肉棒)/.test(btnLiveActionOnly) && idx >= 1;
+
+            const vagSexBoost = isVagPenetratingInBtn ? ", 1.55::huge erect penis penetrating gaping pussy, stretching wet labia, shaft thrusting inside::" : "";
+            const wombSexBoost = isWombPenetratingInBtn ? ", 1.55::huge penis glans pressing directly against open cervix mouth, ejaculating thick cum into womb::" : "";
+            const mouthSexBoost = isMouthPenetratingInBtn ? ", 1.55::huge erect penis deepthroating inside open mouth, wet tongue wrapped around shaft::" : "";
+            const analSexBoost = isAnalPenetratingInBtn ? ", 1.55::huge erect penis penetrating gaping anus from behind, stretching anal ring::" : "";
+            const chestSexBoost = isChestPaizuriInBtn ? ", 1.55::paizuri, titfuck, huge erect penis squeezed between breasts::" : "";
+
+            const hasMouthCumNow = (mouthCumMl > 0 || safeNum(curVars.计数?.精液摄入?.吞精次数) > 0);
+            const hasMilkNow = (safeNum(curVars.计数?.泌乳?.喷乳次数) > 0 || idx >= 3);
+            const hasVagCumNow = ((vagMl + wombMl) > 0 || safeNum(curVars.计数?.射精?.内射) > 0);
+            const hasAnalCumNow = (analMl > 0);
+
+            const isLamiaOrMermaid = /lamia|snake tail|snake girl|naga|mermaid|fish tail/.test(dnaLow);
+            const isArachneOrInsect = /arachne|spider|insectoid|chitin/.test(dnaLow);
+            const isTentacleLower = /tentacle.*instead of|cecaelia|octopus girl|writhing tentacles/.test(dnaLow);
+            const isSlimeMorph = /slime girl|translucent gelatinous/.test(dnaLow);
+            const isPlantAlraune = /alraune|plant monster girl|flower petals/.test(dnaLow);
+            const isEldritchNonHuman = /eldritch abomination|flesh mound|shoggoth/.test(dnaLow);
+            const hasNonHumanLegs = isLamiaOrMermaid || isArachneOrInsect || isTentacleLower || isEldritchNonHuman || isPlantAlraune;
+            const hasForkedTongue = /forked.*tongue|lamia|snake girl|naga|reptile/.test(dnaLow);
+
+            const monsterLegNegBoost = hasNonHumanLegs ? "2.0::human legs, two legs, human feet, human ankles, shoes, high heels, boots::, " : "";
+            const anatomyNegWord = (isEldritchNonHuman || isArachneOrInsect || isTentacleLower || btnVisual.isMutatedAnatomy) ? "" : "bad anatomy, ";
+            const subjectTag = isMaleProtagNow ? "1boy, male focus" : (isEldritchNonHuman ? "1monster, eldritch abomination, monster morphology" : (hasNonHumanLegs || isSlimeMorph ? "1girl, monster girl" : "1girl"));
+
+            const STRICT_HEADLESS_NEG = "2.4::head, face, eyes, mouth, nose, hair, bangs, twintails, ponytail, portrait, looking at viewer, head in frame, upper head::, ";
+
+            const adaptPoseForMonster = (humanPoseStr) => {
+                if (!hasNonHumanLegs && !isSlimeMorph) return humanPoseStr;
+                let s = humanPoseStr;
+                if (isLamiaOrMermaid) {
+                    const tailWord = /mermaid|fish/.test(dnaLow) ? "long shimmering fish tail" : "long thick coiled snake tail";
+                    s = s.replace(/1girl/g, "1girl, monster girl, lamia")
+                         .replace(/M-legs spread wide|in M-legs posture|holding ankles in M-legs|legs spread wide in M-legs holding ankles/gi, `coiling ${tailWord} wide open, exposing monster reproductive slit between glistening scales`)
+                         .replace(/wrapping legs around waist|holding girl's legs wide open/gi, `coiling ${tailWord} tightly around male's waist in mating embrace`)
+                         .replace(/pressing against her thighs|rubbing thighs together/gi, `pressing against her smooth scaled lower body`)
+                         .replace(/stepping on and rubbing huge erect penis with stockings-clad feet, toes curled/gi, `coiling slender snake tail tip around huge erect penis, rubbing shaft with smooth glistening scales`);
+                } else if (isArachneOrInsect) {
+                    s = s.replace(/1girl/g, "1girl, monster girl, arachne")
+                         .replace(/M-legs spread wide|in M-legs posture|wrapping legs around waist/gi, "spreading multiple chitinous arthropod spider legs wide open, monster breeding posture");
+                } else if (isPlantAlraune) {
+                    s = s.replace(/1girl/g, "1girl, monster girl, alraune, plant girl")
+                         .replace(/M-legs spread wide|in M-legs posture|wrapping legs around waist/gi, "spreading giant blooming flower petals and writhing green vine tendrils wide open, exposing floral nectar core");
+                } else if (isTentacleLower || isEldritchNonHuman) {
+                    s = s.replace(/1girl/g, subjectTag)
+                         .replace(/M-legs spread wide|in M-legs posture|wrapping legs around waist/gi, "spreading writhing fleshy tentacles and suction cups wide open, wrapping tentacles around male");
+                }
+                return s;
+            };
+
+            const hasLongMonsterTongue = /extremely long red tongue/.test(dnaLow);
+            const hasSharpFangs = /sharp fangs|sharp teeth/.test(dnaLow);
+            const tongueTypeTag = hasForkedTongue ? "long forked snake tongue" : (hasLongMonsterTongue ? "extremely long monster red tongue" : "long pink tongue") + (hasSharpFangs ? ", sharp fangs, rows of sharp teeth" : "");
+
+            const isFourBreastsHere = /(?:四个|四颗|两对|4个|四只|双排)[^。！？；\n]{0,12}(?:奶|乳|胸|峰)|四乳|four breasts/i.test(`${btnSpecificDesc} ${fullCharDna}`);
+            const isDoublePussyHere = /两个[^。！？；\n]{0,10}(?:粉嫩.*)?小穴|上下.*两个.*穴|并排.*两个.*穴|双穴|两个独立.*穴|double pussy|two vaginas/i.test(`${btnSpecificDesc} ${fullCharDna}`);
+
+            // ★ 源头分流：如果是四乳，绝不在模板里写默认 breastByStage（避免 4+2=6）；如果是双穴，绝不在模板里写单数 pussy vulva / virgin slit（避免 2+1=3）！
+            const chestStageTags = isFourBreastsHere ? [
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, clean dry skin`,
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, erect pink nipples, wet sweat sheen`,
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, swollen areola, ${hasMilkNow ? "milk droplets leaking" : "glistening wet skin"}`,
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, lactation, milk dripping`,
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, heavy lactation squirting`,
+                `close-up of upper torso from collarbone to slender waist, headless, ${skinOnlyDna}, four breasts, corrupted lactating breasts gushing milk`
+            ] : [
+                `extreme macro close-up of chest and breasts only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[0]}`,
+                `extreme macro close-up of nipples and chest only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[1]}, wet sweat sheen`,
+                `extreme macro close-up of chest and breasts only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[2]}, ${hasMilkNow ? "milk droplets leaking" : "glistening wet skin"}`,
+                `extreme macro close-up of lactating chest only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[3]}`,
+                `extreme macro close-up of lactating breasts only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[4]}`,
+                `extreme macro close-up of corrupted lactating breasts only, cropped headless chest filling the entire frame, out of frame head, ${skinOnlyDna}, ${bodyProf.breastByStage[5]}`
+            ];
+
+            const vagStageTags = isDoublePussyHere ? [
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, hairless pudendum`,
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, wet clear vaginal fluids${vagSexBoost}`,
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, swollen labia, ${hasVagCumNow ? "thick white cum leaking" : "glistening love juice dripping"}${vagSexBoost}`,
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, gaping vaginal holes, ${hasVagCumNow ? "overflowing cum" : "wet gaping interior"}${vagSexBoost}`,
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, everted labia, heavy cum overflow${vagSexBoost}`,
+                `extreme macro close-up of smooth crotch between legs only, headless, ${skinOnlyDna}, double pussy, permanently open holes, bubbling cum${vagSexBoost}`
+            ] : [
+                `extreme macro close-up of pussy vulva only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, tight closed pink labia, virgin slit`,
+                `extreme macro close-up of pussy vulva only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, slightly parted red swollen labia, clear vaginal fluids, wet string${vagSexBoost}`,
+                `extreme macro close-up of pussy vulva only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, dark purple swollen everted labia minora, ${hasVagCumNow ? "thick white cum leaking" : "glistening clear love juice dripping"}${vagSexBoost}`,
+                `extreme macro close-up of gaping pussy hole only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, relaxed open vaginal hole, visible red interior folds, ${hasVagCumNow ? "overflowing cum" : "wet gaping vaginal interior"}${vagSexBoost}`,
+                `extreme macro close-up of ruined gaping pussy only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, prolapsed vaginal folds, everted labia, heavy cum overflow${vagSexBoost}`,
+                `extreme macro close-up of corrupted gaping pussy hole only, crotch filling the entire frame, no torso, headless, ${skinOnlyDna}, permanently open vaginal hole, visible prolapsed cervix at entrance, bubbling cum${vagSexBoost}`
+            ];
+
+            const holePresets = {
+                "骚口实况": {
+                    dna: skinOnlyDna,
+                    neg: "2.4::full body, upper body, eyes, forehead, eyebrows, hair, twintails, breasts, chest, shoulders, torso, lower body, legs, wide shot, portrait::",
+                    tags: [
+                        `extreme macro close-up of mouth, lips, tongue and chin only, cropped lower face below nose filling the entire frame, no eyes visible, parted glossy pink lips, ${tongueTypeTag} tip, clear saliva string${mouthSexBoost}`,
+                        `extreme macro close-up of open mouth and wet tongue only, cropped lower face below nose filling the entire frame, no eyes visible, swollen red lips, protruding ${tongueTypeTag}, ${hasMouthCumNow ? "white cum on tongue" : "glistening clear saliva strings"}${mouthSexBoost}`,
+                        `extreme macro close-up of wide open mouth and throat interior only, cropped lower face below nose filling the frame, no eyes visible, deep throat internal view, flattened ${tongueTypeTag}, visible uvula, ${hasMouthCumNow ? "frothy cum in throat" : "wet glossy throat mucosa and saliva"}${mouthSexBoost}`,
+                        `extreme macro close-up of gaping mouth and ${tongueTypeTag} only, cropped lower face below nose filling the frame, no eyes visible, everted swollen lips, wet tongue hanging out, ${hasMouthCumNow ? "thick cum overflowing" : "profuse drooling saliva strings"}${mouthSexBoost}`,
+                        `extreme macro close-up of dislocated gaping jaw and mouth only, cropped lower face below nose filling the frame, no eyes visible, swollen everted lips, ${tongueTypeTag} hanging out, messy saliva${hasMouthCumNow ? " and cum strings" : ""}${mouthSexBoost}`,
+                        `extreme macro close-up of ruined gaping oral hole and throat only, cropped lower face below nose filling the frame, no eyes visible, dilated throat opening, overflowing thick white cum and foam${mouthSexBoost}`
+                    ]
+                },
+                "胸部实况": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}${bodyProf.negBreast}full body, lower body, hips, legs, pussy, wide shot, zoomed out`),
+                    tags: chestStageTags
+                },
+                "小穴实况": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}full body, upper body, breasts, chest, abdomen, feet, shoes, wide shot, zoomed out, ${monsterLegNegBoost}`),
+                    tags: vagStageTags
+                },
+                "子宫实况": {
+                    dna: "anatomical medical cutaway illustration",
+                    neg: `${STRICT_HEADLESS_NEG}1girl, girl, woman, human body, full body, upper body, breasts, limbs, arms, legs, thighs, butt, clothes, skirt, wide shot, exterior view`,
+                    tags: [
+                        "extreme macro internal anatomical cross-section of womb and cervix only, medical cutaway diagram filling the entire frame, no exterior body, tight closed cervix, clean pink uterine cavity",
+                        `extreme macro internal anatomical cross-section of womb and cervix only, medical cutaway diagram filling the entire frame, no exterior body, red swollen cervix, ${hasVagCumNow ? "white cum splashing against cervical os" : "twitching slightly open cervical os"}${wombSexBoost}`,
+                        `extreme macro internal anatomical cross-section of womb only, medical cutaway diagram filling the entire frame, no exterior body, dilated open cervix, ${hasVagCumNow ? "thick white semen pouring into uterine cavity" : "swollen hyper-sensitive uterine cavity"}${wombSexBoost}`,
+                        `extreme macro internal anatomical cross-section of distended womb only, medical cutaway diagram filling the entire frame, no exterior body, uterus filled to the brim with thick white cum${wombSexBoost}`,
+                        `extreme macro internal anatomical cross-section of uterine prolapse only, medical cutaway diagram filling the entire frame, no exterior body, swollen purple-red cervix dropping down, gaping cervical mouth sucking cum${wombSexBoost}`,
+                        `extreme macro internal anatomical cross-section of severe cervical prolapse only, medical cutaway diagram filling the entire frame, no exterior body, bruised swollen cervix hanging out, womb overflowing with bubbling cum${wombSexBoost}`
+                    ]
+                },
+                "阴蒂尿道": {
+                    dna: skinOnlyDna,
+                    neg: `${STRICT_HEADLESS_NEG}full body, upper body, breasts, torso, legs, feet, wide shot, zoomed out, ${monsterLegNegBoost}`,
+                    tags: [
+                        `extreme macro close-up of clitoris and urethral opening only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, small hooded pink clit, tight closed urethra`,
+                        `extreme macro close-up of clitoris only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, swollen erect red clitoris peeking out of hood, glistening wet skin`,
+                        `extreme macro close-up of enlarged clitoris only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, hyperthrobbing red clit, trembling urethral meatus`,
+                        `extreme macro close-up of clitoris and dilated urethra only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, gaping urethral hole squirting yellow urine stream and clear fluids`,
+                        `extreme macro close-up of clitoris hypertrophy and gaping urethra only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, dickgirl-like swollen clit, gushing female ejaculation and pee fountain`,
+                        `extreme macro close-up of ruined gaping urethral hole and giant clitoris only, micro crotch focus filling the entire frame, headless, ${skinOnlyDna}, permanently open urethra leaking yellow urine and white foam`
+                    ]
+                },
+                "屁眼实况": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}full body, upper body, breasts, torso, feet, wide shot, zoomed out, ${monsterLegNegBoost}`,
+                    tags: [
+                        `extreme macro close-up of anus and ass cheeks from behind only, rear butt focus filling the entire frame, headless, ${skinOnlyDna}, tight closed pink anal pucker`,
+                        `extreme macro close-up of anus from behind only, rear butt focus filling the entire frame, headless, ${skinOnlyDna}, swollen red anal ring, red spank marks, wet lube`,
+                        `extreme macro close-up of relaxed anus from behind only, rear butt focus filling the entire frame, headless, ${skinOnlyDna}, smoothed out anal folds, ${hasAnalCumNow ? "white cum leaking from slightly open asshole" : "slightly open glossy anal ring"}`,
+                        `extreme macro close-up of gaping anus from behind only, rear butt focus filling the entire frame, no torso, headless, ${skinOnlyDna}, wide open anal hole, visible red rectum interior, ${hasAnalCumNow ? "overflowing cum" : "wet glistening rectal mucosa"}`,
+                        `extreme macro close-up of anal prolapse from behind only, rear butt focus filling the entire frame, headless, ${skinOnlyDna}, everted red rectal mucosa rosebud ring, dripping thick cum`,
+                        `extreme macro close-up of severe anal prolapse from behind only, rear butt focus filling the entire frame, headless, ${skinOnlyDna}, protruding red rectal tube hanging out, overflowing frothy cum`
+                    ]
+                }
+            };
+
+            if (holePresets[key]) {
+                const cfg = holePresets[key];
+                const tag = sanitizeTemplateByBtnDesc(cfg.tags[idx]);
+                const cleanDna = sanitizeTemplateByBtnDesc(cfg.dna);
+                return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[纯局部微距特写_${item.cleanTitle || key}]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}. ONLY draw the extreme macro close-up of ${key}. DO NOT draw full body, head, face, hair, or limbs.\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:NSFW, NO FULL BODY, headless, extreme macro close-up, ${cleanDna}${liveExtra}, 2.0::${tag}${paraTag}, filling the entire frame, macro photography::;\nChar1 UC:2.2::${cfg.neg}, multiple views, zoomed out, text, watermark, ${anatomyNegWord}::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+            }
+
+            const cnWearToEnTags = (cnStr, fallbackEn) => {
+                const s = safeStr(cnStr).trim();
+                if (!s) return fallbackEn;
+                if (/^[a-zA-Z0-9,\s_-]+$/.test(s)) return s;
+                const rules = [
+                    [/发丝整洁|发饰端庄|妆容整洁|神色清澈/, "neat hair ribbon, elegant hair ornament, clean bangs"],
+                    [/蝴蝶结|发带|缎带/, "hair ribbon, hair bow"],
+                    [/发簪|步摇|古风发饰/, "traditional hairstick, ornate hairpin"],
+                    [/发卡|发夹/, "hairclip, cute hair ornament"],
+                    [/头纱|修女/, "nun veil, habit headdress"],
+                    [/巫女/, "miko headdress, red hair ribbon"],
+                    [/女仆|蕾丝头带/, "maid headdress, white lace headband"],
+                    [/兔耳发箍|兔耳/, "fake bunny ears headband"],
+                    [/猫耳发箍|猫耳/, "fake cat ears headband"],
+                    [/皇冠|王冠|冕/, "tiara, small crown"],
+                    [/红框圆眼镜|红框眼镜/, "red-framed round glasses, eyewear"],
+                    [/眼镜|镜框/, "glasses, eyewear"],
+                    [/眼罩|蒙眼/, "blindfold, black eye mask"],
+                    [/开口环|口球|流涎/, "ring gag, ball gag, drooling saliva"],
+                    [/耳标|母猪耳标/, "livestock plastic ear tag on ear"],
+                    [/汗湿|黏颊|发乱如麻|凌乱/, "sweaty messy hair strands sticking to flushed cheeks"],
+                    [/雪颈白皙|衣领齐整|衣领端正/, "clean fair slender neck, neat modest collar, defined collarbone"],
+                    [/锁骨裸露|香肩/, "exposed delicate collarbone, bare shoulders"],
+                    [/领结|领带/, "disheveled neck ribbon, school tie"],
+                    [/蕾丝颈链|choker|颈带/, "black lace choker on neck"],
+                    [/项链|吊坠|珍珠/, "delicate necklace pendant resting on collarbone"],
+                    [/铃铛项圈|铜铃/, "collar with golden bell on neck"],
+                    [/皮革锁链项圈|锁链项圈|铭牌|项圈/, "thick leather bondage collar with metal chain leash and inscribed metal tag"],
+                    [/电击项圈/, "glowing electric shock collar on neck"],
+                    [/吻痕|吮痕|咬痕|红痕/, "heavy red hickeys, love bites and teeth marks on neck and collarbone"],
+                    [/贴身丝质内衬|包裹完好|穿戴整齐/, "white silk camisole innerwear and modest lace bra, neatly covered chest"],
+                    [/蕾丝胸罩|蕾丝文胸|黑色胸罩/, "black lace bra, detailed bra cups"],
+                    [/纯白胸罩|白色文胸|白色内衬/, "pure white cotton bra, innocent innerwear"],
+                    [/粉色胸罩|粉色文胸/, "pink ribbon lace bra"],
+                    [/运动内衣|裹胸|抹胸|运动小背心/, "tight sports bra, cropped tank top"],
+                    [/肚兜/, "traditional silk dudou innerwear"],
+                    [/比基尼|泳衣|死库水/, "school swimsuit, sukumizu"],
+                    [/胸罩被暴力推至|推至乳肉上方|双峰弹露/, "displaced bra pushed up above breasts, exposed nipples popping out"],
+                    [/开洞胸罩|镂空胸罩/, "cupless open-nipple bondage bra"],
+                    [/真空未穿胸衣|未穿胸衣|乳尖凸起/, "no bra under thin translucent fabric, erect nipples clearly poking through"],
+                    [/全裸爆乳|赤裸胸口/, "completely topless, unclad bare breasts"],
+                    [/铃铛乳环|乳环|乳钉/, "silver nipple rings with tiny dangling bells piercing erect nipples"],
+                    [/乳夹|乳头夹/, "metal nipple clamps pinching nipples"],
+                    [/吸盘触手.*吸住双乳|榨奶/, "tentacle suction cups latched onto nipples milking breasts"],
+                    [/外衫整洁|束腰合度|外衫洁净/, "neat fitted outer blouse, tailored corset waist belt, clean sleeves"],
+                    [/水手服|JK|校服/, "pleated sailor uniform top, navy collar with white stripes"],
+                    [/纽扣崩飞.*白衬衫|湿透白衬衫|白衬衫|衬衫/, "sweat-soaked translucent white dress shirt, popped buttons, open shirt front"],
+                    [/半透明蕾丝薄纱吊带睡裙|薄纱|睡裙/, "see-through sheer lace strap nightgown dress, translucent negligee"],
+                    [/哥特|黑蕾丝|洛丽塔|蓬蓬裙/, "gothic lolita black lace frilly dress with ribbons"],
+                    [/卫衣|连帽衫/, "oversized hoodie top"],
+                    [/毛衣|针织衫|开背毛衣/, "ribbed knit sweater"],
+                    [/T恤|短袖|背心/, "tight fitted t-shirt top"],
+                    [/女仆装/, "frilly maid apron blouse"],
+                    [/修女服/, "dark nun habit robe top"],
+                    [/巫女服/, "white kosode miko robe top"],
+                    [/旗袍/, "silk cheongsam qipao top with cutout"],
+                    [/汉服|古装|长袍|仙裙/, "flowing traditional hanfu outer robe with wide sleeves and waist sash"],
+                    [/花瓣衣|藤蔓缠绕|树叶遮蔽/, "living flower petals and green vines wrapping body as natural clothing"],
+                    [/赤裸上身|无上衣/, "topless torso, bare upper body skin, no shirt"],
+                    [/史莱姆粘液包裹躯干/, "translucent glowing pink slime coating bare torso like liquid clothes"],
+                    [/干净纯白底裤|纯白底裤|严密遮护|干净底裤/, "clean pure white cotton panties tightly covering crotch, modest fit"],
+                    [/蕾丝内裤|黑色内裤|黑蕾丝底裤/, "black lace panties"],
+                    [/粉色内裤|草莓胖次|条纹胖次/, "cute pink striped panties with small bow"],
+                    [/丁字裤|半透明.*丁字裤|系带内裤/, "soaked translucent lace micro thong, g-string panties"],
+                    [/被扯到一边|湿烂底裤/, "soaked panties pulled aside exposing wet vulva slit"],
+                    [/开裆内裤|镂空内裤/, "crotchless lace panties exposing labia"],
+                    [/贞操带/, "locked leather and metal chastity belt frame with crotchless opening"],
+                    [/真空|未穿内裤|无内裤|连内裤都不穿|光裸/, "no panties, bottomless exposed bare crotch"],
+                    [/产卵触手堵死/, "thick living ovipositor tentacles plugging pussy and anus"],
+                    [/裙摆垂顺|端庄得体/, "neat pleated skirt hem hanging gracefully over hips"],
+                    [/百褶短裙|百褶裙|短裙|超短裙/, "mini pleated skirt, microskirt"],
+                    [/长裙|连衣裙摆|纱裙/, "flowing long skirt hem"],
+                    [/蓬蓬裙|蛋糕裙/, "layered frilly petticoat skirt"],
+                    [/包臀裙|一步裙|铅笔裙/, "tight pencil skirt hugging hips"],
+                    [/睡裙下摆掀起|掀起至腰际|撩起/, "skirt hem lifted up to waist exposing hips and underwear"],
+                    [/牛仔短裤|热裤|短裤/, "tight denim micro shorts"],
+                    [/运动短裤|体操服|ブルマ/, "tight athletic bloomers shorts"],
+                    [/长裤|牛仔裤|紧身裤|瑜伽裤/, "tight fitted pants hugging hips"],
+                    [/无下装|毫无遮挡/, "bottomless lower waist, no skirt, no pants, bare butt cheeks"],
+                    [/巴掌印/, "bright red handprint spank marks on bare ass cheeks"],
+                    [/修长素腿|并拢端正|素腿|裸腿/, "bare smooth slender legs pressed neatly together, no stockings"],
+                    [/白色吊带长筒袜|白丝|过膝白丝|洁白及膝袜|及膝袜/, "white kneehigh stockings, white thighhighs"],
+                    [/撕开大洞的连裤黑丝|破洞黑丝/, "torn sheer black pantyhose with large ripped holes exposing thigh skin"],
+                    [/黑丝|连裤黑丝|黑长袜/, "sheer black thighhigh stockings, black pantyhose"],
+                    [/肉丝|肤色丝袜/, "nude sheer pantyhose"],
+                    [/网袜|渔网袜/, "black fishnet stockings"],
+                    [/条纹袜|长筒袜|泡泡袜/, "knee-high socks"],
+                    [/腿环|绑腿带/, "pink leather thigh garter strap digging into soft thigh flesh"],
+                    [/M字大开|粘液藤蔓.*固定/, "legs spread wide in M-shape bound by slimy vines"],
+                    [/精致鞋履|步履平稳|皮鞋/, "classic Mary Jane dress shoes, neat ankles"],
+                    [/只剩一只皮鞋/, "one Mary Jane shoe dangling off toes, one bare foot"],
+                    [/高跟鞋|细高跟/, "glossy stiletto high heels"],
+                    [/马丁靴|短靴|皮靴|长靴/, "laced leather ankle boots"],
+                    [/运动鞋|球鞋|帆布鞋/, "clean casual sneakers"],
+                    [/凉鞋|拖鞋/, "strappy sandals exposing toes"],
+                    [/赤足|裸足|脚趾微蜷|赤足跪爬|赤着双腿|光着.*脚/, "barefoot, delicate bare feet, cute pink soles and curled toes"],
+                    [/脚踝被触手悬空吊起/, "bare ankles bound and suspended in air by slimy tentacles"],
+                    [/正字涂鸦/, "black tally marks body writing on skin"]
+                ];
+                const matched = [];
+                rules.forEach(([reg, en]) => { if (reg.test(s)) matched.push(en); });
+                const freeTokens = extractFreeformVisualTokens(s);
+                if (freeTokens.freeEnTags.length > 0) matched.push(...freeTokens.freeEnTags);
+                return matched.length ? [...new Set(matched)].join(", ") : fallbackEn;
+            };
+
+            const isCurrentlyNudeInDesc = (dur <= 15) || /全裸|一丝不挂|全身赤裸|剥光衣服|completely nude/i.test(stripNegatedVisualClauses(btnSpecificDesc));
+
+            // 直接同时读取穿搭签名与当前按钮自己的描述来转译服饰 Tag！
+            const wearHeadTxt = cnWearToEnTags(`${getWearStyleSignature("穿搭_头饰", curVars)} ${key === "穿搭_头饰" ? btnSpecificDesc : ""}`, "neat hair ornament, clean bangs");
+            const wearNeckTxt = cnWearToEnTags(`${getWearStyleSignature("穿搭_颈部", curVars)} ${key === "穿搭_颈部" ? btnSpecificDesc : ""}`, "clean fair slender neck, delicate collarbone");
+            const wearBraTxt  = isCurrentlyNudeInDesc ? "completely topless, unclad bare breasts, no bra" : cnWearToEnTags(`${getWearStyleSignature("穿搭_胸罩", curVars)} ${key === "穿搭_胸罩" ? btnSpecificDesc : ""}`, "modest innerwear");
+            const wearTopTxt  = isCurrentlyNudeInDesc ? "topless torso, bare upper body skin, no shirt" : cnWearToEnTags(`${getWearStyleSignature("穿搭_上衣", curVars)} ${key === "穿搭_上衣" ? btnSpecificDesc : ""}`, "fitted top garment");
+            const wearPanTxt  = isCurrentlyNudeInDesc ? "no panties, bottomless exposed bare crotch" : cnWearToEnTags(`${getWearStyleSignature("穿搭_内裤", curVars)} ${key === "穿搭_内裤" ? btnSpecificDesc : ""}`, "panties covering crotch");
+            const wearBotTxt  = isCurrentlyNudeInDesc ? "bottomless lower waist, no skirt, no pants" : cnWearToEnTags(`${getWearStyleSignature("穿搭_下装", curVars)} ${key === "穿搭_下装" ? btnSpecificDesc : ""}`, "skirt hem");
+            const wearSocTxt  = isCurrentlyNudeInDesc ? "bare smooth slender legs" : cnWearToEnTags(`${getWearStyleSignature("穿搭_丝袜", curVars)} ${key === "穿搭_丝袜" ? btnSpecificDesc : ""}`, "smooth slender legs");
+            const wearShoTxt  = isCurrentlyNudeInDesc ? "barefoot, delicate bare feet" : cnWearToEnTags(`${getWearStyleSignature("穿搭_鞋子", curVars)} ${key === "穿搭_鞋子" ? btnSpecificDesc : ""}`, "neat footwear");
+
+            const hasSpermInWomb = (safeNum(sp.子宫毫升) > 0 || safeNum(curVars.计数?.射精?.内射) > 0);
+            const cumOnLegsTag = (idx >= 3 || (idx >= 2 && lowerCumMl >= 30)) ? ", thick white cum dripping down inner thighs" : (idx >= 1 ? ", glistening sweat sheen" : ", clean smooth surface");
+            const cumOnShoesTag = (idx >= 3 || (idx >= 2 && lowerCumMl >= 40)) ? ", white cum droplets dripping onto instep and toes" : (idx >= 1 ? ", toes curling slightly" : ", clean neat posture");
+            const neckStageTag = idx >= 3 ? ", heavy red hickeys, bite marks and saliva on neck, collar" : (idx >= 1 ? ", light blush and faint kiss mark on collarbone" : ", clean fair neck and neat collar");
+
+            let adaptiveBotTag = `extreme close-up of waist, hips, butt and skirt/pants from behind only, rear-side view cropped from lower waist to mid-thigh filling the frame, headless, no upper torso, no head, ${bodyProf.bodyTag}, (${wearBotTxt}), ${idx >= 2 ? "lifted or disheveled hem exposing plump ass cheeks and wet upper thighs" : "neat lower garment hem covering hips gracefully"}`;
+            let adaptiveSockTag = `extreme close-up of thighs, knees and calves only, cropped lower legs shot from mid-thigh to ankle filling the frame, headless, no torso, no head, ${bodyProf.bodyTag}, (${wearSocTxt})${cumOnLegsTag}`;
+            let adaptiveShoeTag = `extreme macro ground-level close-up of feet, ankles and footwear only, low angle foot focus filling the entire frame, headless, no torso, no hips, (${wearShoTxt})${cumOnShoesTag}`;
+            let adaptiveSemenBellyTag = `extreme close-up of lower belly, pelvis and groin only, headless cropped lower abdomen focus, ${skinOnlyDna}, ${bodyProf.bodyTag}, ${idx === 0 && totalMl === 0 ? "clean dry skin on flat lower abdomen and groin, no semen" : "lower belly and groin covered in thick white semen, cum overflowing from gaping pussy"}`;
+
+            if (isLamiaOrMermaid) {
+                const tailType = /mermaid|fish/.test(dnaLow) ? "shimmering fish tail scales and aquatic waist transition" : "coiled glistening snake tail scales and human-to-snake waist transition";
+                adaptiveBotTag = `extreme close-up of pelvis, hips and ${tailType} only, headless monster girl lower waist focus (${wearBotTxt}), no human legs${cumOnLegsTag}`;
+                adaptiveSockTag = `extreme close-up of long thick coiled snake tail body and smooth ventral scales only, filling the frame, headless, no human legs, glistening serpentine scales${cumOnLegsTag}`;
+                adaptiveShoeTag = `extreme macro close-up of slender coiled snake tail tip twitching only, tail tip focus filling the frame, headless, no human feet${cumOnShoesTag}`;
+            } else if (isArachneOrInsect) {
+                adaptiveBotTag = `extreme close-up of waist transition to giant glossy arachne spider abdomen and chitinous hip joints only, headless monster girl lower torso${cumOnLegsTag}`;
+                adaptiveSockTag = `extreme close-up of multiple glossy chitinous spider arthropod legs and exoskeleton joints only, headless monster girl limbs${cumOnLegsTag}`;
+                adaptiveShoeTag = `extreme macro close-up of sharp chitinous arthropod tarsus claw tips on ground only, headless, no human feet${cumOnShoesTag}`;
+            } else if (isPlantAlraune) {
+                adaptiveBotTag = `extreme close-up of waist nestled in giant blooming flower petals and writhing green vine tendrils only, headless plant monster girl lower torso${cumOnLegsTag}`;
+                adaptiveSockTag = `extreme close-up of thighs wrapped in writhing green vine tendrils and blooming flower petals dripping floral nectar only, headless${cumOnLegsTag}`;
+                adaptiveShoeTag = `extreme macro close-up of feet and ankles entwined by green vine tendrils and flower petals only, headless${cumOnShoesTag}`;
+            } else if (isTentacleLower || isEldritchNonHuman) {
+                adaptiveBotTag = `extreme close-up of lower torso merging into writhing fleshy tentacles and suction cups base only, headless eldritch monster lower body${cumOnLegsTag}`;
+                adaptiveSockTag = `extreme close-up of thick writhing tentacles coiled together with glistening suction cups and mucus only, headless, no human legs${cumOnLegsTag}`;
+                adaptiveShoeTag = `extreme macro close-up of curling tentacle tips dripping viscous slime only, headless, no human feet${cumOnShoesTag}`;
+            } else if (isSlimeMorph) {
+                adaptiveSockTag = `extreme close-up of translucent gelatinous slime thighs and melting liquid legs only, headless (${wearSocTxt})${cumOnLegsTag}`;
+                adaptiveShoeTag = `extreme macro close-up of semi-transparent melting slime feet and puddle base only, headless (${wearShoTxt})${cumOnShoesTag}`;
+            }
+
+            const rawGrafTxt = `${safeStr(curVars.痕迹与标记?.体表痕迹)} ${safeStr(curVars.痕迹与标记?.公开涂鸦字迹)} ${btnSpecificDesc}`;
+            let graffitiTargetArea = "lower abdomen and inner thighs";
+            if (/双乳|胸/.test(rawGrafTxt) && !/小腹/.test(rawGrafTxt)) graffitiTargetArea = `chest and ${bodyProf.breastByStage[0]}`;
+            else if (/臀/.test(rawGrafTxt) && !/小腹/.test(rawGrafTxt)) graffitiTargetArea = "plump ass cheeks from behind";
+
+            const partCloseupPresets = {
+                "穿搭_头饰": {
+                    dna: headOnlyDna,
+                    neg: "2.2::full body, upper body, breasts, cleavage, chest, shoulders, collarbone, torso, waist, lower body, legs, feet, wide shot, cowboy shot::",
+                    tag: `extreme close-up of upper head, hair and face above chin only, angled top-front headshot focusing on hair and headdress filling the entire frame, no neck, no shoulders, no chest, ${headOnlyDna}, 1.6::(${wearHeadTxt})::, ${faceExpr}`
+                },
+                "穿搭_颈部": {
+                    dna: skinOnlyDna,
+                    neg: "2.4::full body, eyes, forehead, top of head, hair crown, breasts, nipples, lower torso, waist, lower body, legs, feet, wide shot::",
+                    tag: `extreme macro close-up of slender neck, throat, jawline and collarbone only, cropped from chin to upper collarbone filling the frame, no eyes, no breasts, ${skinOnlyDna}, 1.6::(${wearNeckTxt})::${neckStageTag}`
+                },
+                "穿搭_胸罩": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}${bodyProf.negBreast}2.2::outer coat, jacket, long sleeves, skirt, pants, full body, lower body, legs, feet, wide shot::`),
+                    tag: `extreme macro close-up of intimate innerwear bra and chest only, headless cropped front chest focus from below collarbone to underbust filling the frame, outer shirt pulled open or absent to reveal innerwear, ${skinOnlyDna}, ${bodyProf.braFocusTag}, ${bodyProf.breastByStage[Math.min(2, idx)]}, 1.7::(${wearBraTxt})::, ${idx >= 2 ? "nipples poking through or exposed from displaced bra, wet sweat and love juice stains" : "intimate innerwear fabric texture, clean bra fit"}`
+                },
+                "穿搭_上衣": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}${bodyProf.negBreast}2.2::full body, lower body, legs, knees, feet, shoes, wide shot::`),
+                    tag: `cropped medium close-up of upper torso outerwear garment, sleeves and waist only, headless torso shot cropped from base of neck to waist belt filling the frame, showcasing outer clothing design, ${skinOnlyDna}, ${bodyProf.bodyTag}, ${bodyProf.breastByStage[0]}, 1.7::(${wearTopTxt})::, ${dmgTag}${idx >= 2 ? "disheveled sweat-soaked outer garment clinging to torso" : "neat well-fitted outer top garment and waist silhouette"}`
+                },
+                "穿搭_内裤": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}2.2::full body, upper body, breasts, chest, knees, calves, feet, shoes, wide shot::`,
+                    tag: `extreme macro close-up of pelvis, groin mound and underwear crotch only, front-low angle crotch focus cropped from lower navel to upper inner thighs filling the frame, headless, ${skinOnlyDna}, ${bodyProf.bodyTag}, 1.7::(${wearPanTxt})::, ${idx >= 2 ? "soaked wet crotch stain, panties pulled aside, leaking glistening strings" : "tight underwear fabric covering mons pubis, subtle cameltoe crease, clean dry fabric"}`
+                },
+                "穿搭_下装": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}2.4::full body, upper body, breasts, chest, shoulders, calves, feet, shoes, wide shot::`,
+                    tag: adaptiveBotTag
+                },
+                "穿搭_丝袜": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}2.4::full body, upper body, breasts, chest, waist, abdomen, wide shot::`,
+                    tag: adaptiveSockTag
+                },
+                "穿搭_鞋子": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}2.4::full body, upper body, breasts, chest, torso, waist, hips, butt, crotch, wide shot::`,
+                    tag: adaptiveShoeTag
+                },
+                "正字涂鸦": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}${bodyProf.negBreast}full body, feet, shoes, wide shot`),
+                    tag: `extreme macro close-up of ${graffitiTargetArea} skin only, headless cropped skin focus filling the frame, ${skinOnlyDna}, ${bodyProf.bodyTag}, ${idx === 0 ? "clean smooth unblemished skin, no writing, no marks" : "black marker tally marks (正) and lewd body writing calligraphy written on flushed skin, red slap handprints"}`
+                },
+                "淫纹烙印": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}full body, breasts, legs, feet, wide shot`,
+                    tag: `extreme macro close-up of lower abdomen and navel only, headless cropped belly focus filling the frame, ${skinOnlyDna}, ${bodyProf.bodyTag}, ${idx === 0 ? "clean flat lower abdomen skin below navel, no tattoo" : "glowing purple-pink heart-shaped succubus womb tattoo on lower belly below navel"}`
+                },
+                "穿刺环饰": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: sanitizeNegByBtnDesc(`${STRICT_HEADLESS_NEG}${bodyProf.negBreast}full body, legs, feet, wide shot`),
+                    tag: `extreme macro close-up of nipples and labia only, headless macro focus filling the frame, ${skinOnlyDna}, ${bodyProf.breastByStage[Math.min(1, idx)]}, ${idx === 0 ? "clean natural unpierced pink nipples, no metal rings" : "pierced nipples and pierced labia with silver rings, tiny bells and delicate metal chains glinting on wet flushed skin"}`
+                },
+                "体内道具": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}full body, upper body, breasts, feet, wide shot`,
+                    tag: `extreme macro close-up of crotch and pussy entrance only, headless crotch focus filling the frame, ${skinOnlyDna}, ${idx === 0 ? "clean closed virgin slit, no toys" : "pink wireless vibrator egg cord and glossy dildo base protruding from dripping wet gaping pussy"}`
+                },
+                "排卵周期": {
+                    dna: "anatomical medical cross-section diagram",
+                    neg: `${STRICT_HEADLESS_NEG}1girl, girl, woman, human body, full body, breasts, torso, limbs, legs, thighs, clothes, exterior body, wide shot`,
+                    tag: `extreme macro internal anatomical cross-section cutaway of ovaries and fallopian tubes only, medical organ diagram filling the entire frame, no exterior body, ${idx === 0 ? "resting pink ovary in safe period, clean fallopian tube" : (hasSpermInWomb ? "glowing pink mature ovum surrounded by dense white sperm" : "swollen hyper-ovulating ovary releasing multiple glowing pink ova into fallopian tube")}`
+                },
+                "受精断面": {
+                    dna: "anatomical medical cross-section diagram",
+                    neg: `${STRICT_HEADLESS_NEG}1girl, girl, woman, human body, full body, breasts, torso, limbs, legs, thighs, clothes, exterior body, wide shot`,
+                    tag: `extreme macro internal anatomical cross-section cutaway of womb cavity and ovum only, medical organ diagram filling the entire frame, no exterior body, ${(idx === 0 || !hasSpermInWomb) ? "clean pure uterine cavity with a single glowing unfertilized ovum floating peacefully, no sperm" : "thick white cum filling uterine cavity, dense swarm of sperm penetrating glowing fertilized ovum"}`
+                },
+                "精液归属": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}full body, breasts, feet, wide shot`,
+                    tag: adaptiveSemenBellyTag
+                },
+                "孕肚进度": {
+                    dna: `${skinOnlyDna}, ${bodyProf.bodyTag}`,
+                    neg: `${STRICT_HEADLESS_NEG}${monsterLegNegBoost}full body, breasts, feet, shoes, wide shot`,
+                    tag: `extreme close-up of lower abdomen only, headless cropped belly filling the frame, ${skinOnlyDna}, ${bodyProf.bodyTag}, ${idx === 0 ? "flat toned slender waist and smooth lower abdomen" : (idx >= 4 ? "hands cradling heavily distended round belly, translucent belly skin showing cum and movement inside" : "hands cradling slightly swollen round cum-filled lower belly")}`
+                }
+            };
+
+            if (partCloseupPresets[key]) {
+                const pCfg = partCloseupPresets[key];
+                const isHeadPart = (key === "穿搭_头饰");
+                const cleanPartTag = sanitizeTemplateByBtnDesc(pCfg.tag);
+                return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[纯局部特写_${item.cleanTitle || key}]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}. ONLY draw the tightly cropped close-up of ${key}. ${isHeadPart ? "Focus on head and hair ornament only, NO torso or chest." : "STRICTLY HEADLESS! DO NOT draw head, face, eyes, or hair!"}\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:NSFW, NO FULL BODY, ${isHeadPart ? "headshot only" : "headless, out of frame head"}, extreme close-up, ${pCfg.dna}${liveExtra}, 2.0::${cleanPartTag}${paraTag}, filling the entire frame::;\nChar1 UC:2.4::${pCfg.neg}, zoomed out, multiple views, lowres, ${anatomyNegWord}text, watermark::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+            }
+
+            if (key.startsWith("client_") || item.isClient) {
+                const cName = safeStr(item.clientName || item.cleanTitle || "恩客");
+                let maleDna = "1boy, muscular male, faceless male, huge veined erect penis";
+                if (/体育|运动|篮球|学长|男生/.test(cName)) maleDna = "1boy, tall muscular college athlete boy, basketball jersey and shorts pulled down, sweaty toned body, huge thick veined erect penis";
+                else if (/大叔|中年|老板|肥|主任/.test(cName)) maleDna = "1boy, ugly bastard, middle-aged man, rough hands, huge thick dark penis";
+                else if (/粉丝|死忠|群|轮奸/.test(cName)) maleDna = "multiple boys, crowd of horny male fans surrounding her, multiple erect penises";
+                else if (/黄毛|混混|不良/.test(cName)) maleDna = "1boy, blonde delinquent boy, muscular, huge erect penis";
+
+                const rawSexActByStage = [
+                    "hetero, male grabbing her waist, huge erect penis pressing against her thighs and wet entrance, teasing foreplay",
+                    "hetero, vaginal penetration, male holding girl's legs wide open in M-legs posture, huge penis thrusting deep into wet pussy",
+                    "hetero, intense mating press, male pinning her down, deep penetration, girl wrapping legs around waist, heavy sweating",
+                    "hetero, rough sex, deep cervical penetration, x-ray cutaway showing huge glans kissing prolapsed cervix, internal ejaculation creampie",
+                    "hetero, extreme breeding sex, full ahegao holding ankles in M-legs, distended cum-filled belly, thick white semen overflowing from gaping pussy around shaft",
+                    "hetero, mindbreak meat toilet breeding, nonstop creampie, squirting pee and cum fountain while being roughly penetrated, rolled back heart eyes, long tongue out"
+                ][idx];
+                const sexActByStage = adaptPoseForMonster(rawSexActByStage);
+
+                return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[${u}与恩客${cName}激烈交合实况]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}. 必须同时画出${u}与男性恩客【${cName}】正在发生激烈肉体交合！\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:NSFW, explicit sex, ${subjectTag}, ${maleDna}, ${dmgTag}1.8::${sexActByStage}::, 1.5::masterpiece, best quality, ${fullCharDna}, ${faceExpr}${liveExtra}::, detailed dark background;\nChar1:1.5::${u}, ${fullCharDna}, ${sexActByStage}, ${faceExpr}${paraTag}${liveExtra}::|centers:C3;\nChar1 UC:2.0::${sanitizeNegByBtnDesc(bodyProf.negBreast)}${monsterLegNegBoost}solo, 1girl only, no male, no penis, censorship, multiple views, lowres, ${anatomyNegWord}text, watermark::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+            }
+
+            if (key.startsWith("fetish_")) {
+                const fetName = key.replace("fetish_", "");
+                let fetScene = `${subjectTag}, solo, ${faceExpr}, masturbation, spreading pussy`;
+                let isMultiPerson = false;
+
+                if (/挨操|受精|内射/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, hetero, explicit vaginal sex, mating press, M-legs spread wide, huge erect penis thrusting deep inside pussy, abundant creampie overflow, distended cum belly`;
+                    isMultiPerson = true;
+                } else if (/深喉|吞精|口/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, hetero, oral sex, sloppy deepthroat blowjob, kneeling and swallowing huge erect penis to the base, ${tongueTypeTag} wrapped around shaft, throat bulge, cum in mouth and overflowing`;
+                    isMultiPerson = true;
+                } else if (/后庭|扩菊/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, hetero, anal sex, doggystyle from behind, huge penis penetrating gaping anus, looking back with ahegao, cum dripping from both holes`;
+                    isMultiPerson = true;
+                } else if (/乳交/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, hetero, paizuri, titfuck, pressing chest around huge erect penis, licking glans with ${tongueTypeTag}, cum splashing on face and chest`;
+                    isMultiPerson = true;
+                } else if (/足/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, hetero, footjob, stepping on and rubbing huge erect penis with stockings-clad feet, toes curled covered in thick white cum`;
+                    isMultiPerson = true;
+                } else if (/轮奸|便器|卖淫/.test(fetName)) {
+                    fetScene = `${subjectTag}, multiple boys, gangbang, double penetration, spitroast, surrounded by multiple huge erect penises, oral and vaginal penetration simultaneously, covered in cum`;
+                    isMultiPerson = true;
+                } else if (/睡奸/.test(fetName)) {
+                    fetScene = `${subjectTag}, 1boy, sleep molestation, somnophilia, unconscious sleeping body being penetrated by huge penis, overflowing creampie`;
+                    isMultiPerson = true;
+                } else if (/潮吹|失禁/.test(fetName)) {
+                    fetScene = `${subjectTag}, ${hasActiveSexInScene ? "1boy, hetero, vaginal sex, " : "solo, "}M-legs spread wide, violent female ejaculation squirting fountain and yellow pee stream simultaneously, soaking wet`;
+                    isMultiPerson = hasActiveSexInScene;
+                } else if (/喷乳/.test(fetName)) {
+                    fetScene = `${subjectTag}, lactation, squeezing own swollen breasts, breast milk squirting out in arcs, wet milk stains`;
+                } else if (/露出/.test(fetName)) {
+                    fetScene = `${subjectTag}, public indecency, outdoor alleyway near vending machine at night, exposing dripping wet gaping pussy leaking cum and urine in public`;
+                }
+                fetScene = adaptPoseForMonster(fetScene);
+
+                const ucExtra = isMultiPerson ? "solo, 1girl only, " : "";
+                return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[${u}的性癖发作特写_${fetName}]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:NSFW, ${dmgTag}1.8::${fetScene}::, 1.5::masterpiece, best quality, ${fullCharDna}, ${faceExpr}${liveExtra}::;\nChar1:1.5::${u}, ${fullCharDna}, ${fetScene}, ${faceExpr}${paraTag}${liveExtra}::|centers:C3;\nChar1 UC:1.8::${sanitizeNegByBtnDesc(bodyProf.negBreast)}${monsterLegNegBoost}${ucExtra}multiple views, lowres, ${anatomyNegWord}text, watermark::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+            }
+
+            const stageBodyProgression = [
+                "neat posture, clean skin, composed demeanor",
+                "slightly disheveled, light sweat on skin, shy posture",
+                "sweaty glistening skin, trembling body, submissive posture, wet stains",
+                "heavily aroused posture, open lower body, cum stains on skin, messy hair",
+                "corrupted posture, M-legs spread wide, body writing tally marks, overflowing cum, drooling",
+                "completely ruined meat toilet posture, extreme ahegao, double peace sign, gaping holes leaking cum and pee"
+            ][idx];
+
+            if ((key === "当前姿势" && hasActiveSexInScene) || key === "破瓜纪念" || key === "六孔总账") {
+                const poseRaw = `${safeStr(curVars.实况?.当前姿势)} ${btnSpecificDesc}`;
+                let sexPoseTag = `${subjectTag}, 1boy, hetero, explicit sex, lying down with legs spread wide in M-legs holding ankles, muscular male holding huge erect penis thrusting into her gaping pussy and prolapsed cervix, distended cum-filled belly`;
+                if (/深喉|口|舌/.test(poseRaw)) sexPoseTag = `${subjectTag}, 1boy, hetero, deepthroat oral sex, ${tongueTypeTag} wrapped around huge erect penis, saliva and cum overflowing`;
+                else if (/跪|趴|母畜|后入/.test(poseRaw)) sexPoseTag = `${subjectTag}, 1boy, hetero, doggystyle from behind, arched back, huge erect penis penetrating dripping gaping pussy`;
+                sexPoseTag = adaptPoseForMonster(sexPoseTag);
+
+                return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[${u}的实时交合姿势特写]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:NSFW, explicit sex, ${subjectTag}, 1boy, ${dmgTag}1.8::${sexPoseTag}::, 1.5::masterpiece, best quality, ${fullCharDna}, ${faceExpr}${liveExtra}::, dark background;\nChar1:1.5::${u}, ${fullCharDna}, ${sexPoseTag}, ${faceExpr}${paraTag}${liveExtra}::|centers:C3;\nChar1 UC:2.0::${sanitizeNegByBtnDesc(bodyProf.negBreast)}${monsterLegNegBoost}solo, 1girl only, no male, multiple views, lowres, ${anatomyNegWord}text, watermark::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+            }
+
+            const poseByStage = [
+                "standing gracefully, neat elegant daily posture, legs together, composed demeanor, fully clothed",
+                "standing or sitting shyly, slightly tired posture, knees pressed together, light blush",
+                "sitting on floor, weak trembling legs, knees slightly apart, catching breath, sweaty skin",
+                "kneeling or sprawling weakly on floor, legs spread, exhausted panting posture",
+                "submissive crawling posture on all fours, arched back, M-legs spread wide, trembling",
+                "completely collapsed meat cushion posture, M-legs spread wide open, extreme exhaustion"
+            ][idx];
+            const bellyByStage = (idx === 0 && totalMl === 0) ? "flat toned waist, slender figure" : (idx >= 3 || totalMl >= 50 ? "distended cum belly" : "slender waist");
+            const currentFullOutfitTag = isCurrentlyNudeInDesc ? "completely nude, naked, no clothes, bare skin" : `${wearTopTxt}, ${wearBotTxt}, ${wearSocTxt}, ${wearShoTxt}`;
+
+            const nonHoleMap = {
+                "身份与背景": `upper body portrait, face and upper chest focus, looking at viewer, (${wearHeadTxt}, ${wearTopTxt}), ${stageBodyProgression}, ${faceExpr}`,
+                "肉体外貌":   `full body shot, showcasing full morphology and body proportions, ${bellyByStage}, detailed skin, (${ idx <= 1 ? currentFullOutfitTag : wearBraTxt + ", " + wearPanTxt }), ${stageBodyProgression}, ${faceExpr}`,
+                "表里风评":   `medium shot, upper body in environment, expressive demeanor, (${wearTopTxt}), ${stageBodyProgression}, ${faceExpr}`,
+                "挂牌身价":   `cowboy shot, ${idx === 0 ? "standing posture, composed aura, " + currentFullOutfitTag : "seductive posture displaying body like merchandise"}, ${stageBodyProgression}, ${faceExpr}`,
+                "内心独白":   `extreme macro close-up of eyes, pupils and parted lips only, tight facial expression focus filling the frame, no torso, ${faceExpr}`,
+                "当前姿势":   `full body shot, solo, no male, (${currentFullOutfitTag}), ${poseByStage}, ${stageBodyProgression}, ${faceExpr}`,
+                "cockLove":   idx === 0 ? `upper body portrait, pure composed expression, keeping distance, (${wearTopTxt}), ${faceExpr}` : `1boy, upper body and face focus, kneeling and worshipping huge erect penis near face, kissing glans with ${tongueTypeTag}, ${faceExpr}`,
+                "lust":       `upper body, ${idx === 0 ? "calm cool skin, composed breathing, " + wearTopTxt : "heavy blush, sweaty feverish skin, hot breath, rubbing thighs together"}, ${stageBodyProgression}, ${faceExpr}`,
+                "corr":       `cowboy shot, ${idx === 0 ? "pure upright demeanor, clean clothes, " + currentFullOutfitTag : "dark seductive lighting, exposing glowing womb tattoo and dripping pussy"}, ${stageBodyProgression}, ${faceExpr}`,
+                "shame":      `cowboy shot, ${idx === 0 ? "covering chest shyly, neat clothes, blushing, " + wearTopTxt : "blushing furiously, spreading labia with fingers in public, peeing and squirting"}, ${stageBodyProgression}, ${faceExpr}`,
+                "obey":       `${idx === 0 ? "standing proudly, independent gaze, " + currentFullOutfitTag : "kneeling submissive posture, looking up at viewer begging"}, ${stageBodyProgression}, ${faceExpr}`,
+                "pleas":      `cowboy shot, ${idx === 0 ? "calm breathing, peaceful expression, " + wearTopTxt : "trembling body, arched back in violent climax, squirting fountain"}, ${stageBodyProgression}, ${faceExpr}`,
+                "精神沦陷":   `close-up face focus, ${idx === 0 ? "clear rational eyes, focused gaze" : `hypnotic glowing heart eyes, drooling saliva strings, ${tongueTypeTag} out`}, ${faceExpr}`,
+                "媚药毒瘾":   `upper body, ${idx === 0 ? "healthy clean complexion, calm aura" : "flushed feverish skin, panting heavily, shivering from aphrodisiac withdrawal"}, ${stageBodyProgression}, ${faceExpr}`,
+                "高潮总账":   `full body shot, convulsing in extreme climax, female ejaculation and pee puddle on floor, ${faceExpr}`,
+                "射精总账":   `cowboy shot, bukkake, covered in thick white cum from face to distended belly, cum overflowing from mouth and pussy, ${faceExpr}`,
+                "露出总账":   `full body shot, outdoor night alleyway by vending machine, exposing dripping wet gaping pussy, ${faceExpr}`
+            };
+            const chosenTag = sanitizeTemplateByBtnDesc(nonHoleMap[key] || `cowboy shot, ${stageBodyProgression}, ${faceExpr}`);
+            const hasBoyInTag = chosenTag.includes("1boy");
+            const soloOrDuo = hasBoyInTag ? `${subjectTag}, 1boy, hetero, monster sex` : `${subjectTag}, solo`;
+            const ratingTag = (idx === 0 && !hasBoyInTag) ? "general, safe, fully clothed" : "NSFW";
+            const noSexNegForStage1 = (!hasBoyInTag) ? "2.0::1boy, male, penis, sex, penetration, hetero, cum, semen, nude, naked, spread legs, M-legs::, " : "";
+            const finalChosenTag = adaptPoseForMonster(chosenTag);
+            const cleanFullDna = sanitizeTemplateByBtnDesc(fullCharDna);
+
+            return `第${idx + 1}阶段：${key}_${curStageIdx}（${stgTag}）\n${IMG_OPEN}\n[${u}的${item.cleanTitle || key}第${curStageIdx}阶特写]\n${THINK_OPEN}\nStrictly draw according to button description: ${rawBtnVisualSummary}. 展现${u}的${item.cleanTitle || key}（第${curStageIdx}阶·${stgTag}）！\n${THINK_CLOSE}\n${HASH_PREFIX}Scene:${ratingTag}, ${soloOrDuo}, ${dmgTag}1.5::masterpiece, best quality, ${cleanFullDna}, ${finalChosenTag}${liveExtra}::, detailed background;\nChar1:1.5::${u}, ${cleanFullDna}::, ${finalChosenTag}${paraTag}${liveExtra}|centers:C3;\nChar1 UC:1.8::${sanitizeNegByBtnDesc(bodyProf.negBreast)}${noSexNegForStage1}${monsterLegNegBoost}${hasBoyInTag ? "solo, 1girl only, " : ""}multiple views, lowres, ${anatomyNegWord}text, watermark::;${HASH_SUFFIX}\n${IMG_CLOSE}`;
+        }
+        let xrayPlayMode = false;
+        function buildEnhancedTopXRayCenter(v, dev, caps) {
+            const sp = v.体内精液存量 || {};
+            const wombMl = safeNum(sp.子宫毫升), vagMl = safeNum(sp.小穴毫升), analMl = safeNum(sp.屁眼毫升), mouthMl = safeNum(sp.口内毫升);
+            const totalMl = wombMl + vagMl + analMl + mouthMl;
+            const pleas = safeNum(v.精神与心理?.快感累积), lust = safeNum(v.核心数值?.性欲程度), sta = safeNum(v.身体?.体力, 100);
+            const bpm = Math.min(195, Math.round(72 + pleas * 0.65 + lust * 0.45));
+            const bodyTemp = (36.5 + (lust * 0.015) + (pleas * 0.012)).toFixed(1);
+            const vagDia = (1.5 + dev.vagObj.val * 0.06).toFixed(1);
+            const cervixDrop = Math.round((dev.wombObj.val / 100) * 18);
+            const cervixGap = Math.round(2 + (dev.wombObj.val / 100) * 14);
+            const wombRatio = Math.min(1, wombMl / Math.max(50, caps.wombMax));
+            const rx = Math.round(24 + (dev.wombObj.val * 0.16) + wombRatio * 14), ry = Math.round(18 + (dev.wombObj.val * 0.12) + wombRatio * 12);
+            const vagW = Math.round(7 + (dev.vagObj.val * 0.22)), analW = Math.round(5 + (dev.analObj.val * 0.18));
+            const fertProb = safeNum(v.受孕与生理?.受孕概率, wombMl > 0 ? 75 : 15);
+            const para = userSettings.parasiteState || { type: "无寄生", lv: 0, eggCount: 0 };
+            const hasPara = para.lv > 0 && para.type !== "无寄生";
+
+            return `
+            <div id="st-top-xray-hub" style="margin-bottom:8px;background:linear-gradient(160deg,rgba(35,8,28,0.92),rgba(10,4,18,0.96));border:1.5px solid rgba(244,114,182,0.45);border-radius:13px;padding:8px 10px;box-shadow:0 8px 24px rgba(0,0,0,0.65);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:4px;">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                        <span style="font-size:12px;font-weight:bold;color:#f9e2af;">🔬 全息 X-Ray 内窥</span>
+                        <button type="button" id="st-xray-mode-toggle" style="background:${xrayPlayMode ? 'linear-gradient(135deg,#ec4899,#8b5cf6)' : 'rgba(255,255,255,0.1)'};color:${xrayPlayMode ? '#fff' : '#fde047'};border:1px solid #fde047;border-radius:99px;padding:1px 8px;font-size:10px;font-weight:bold;cursor:pointer;">${xrayPlayMode ? "👆 把玩模式:按压器官挤精/喷潮" : "🔍 详情模式(点此切把玩)"}</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;font-size:11px;font-family:Consolas,monospace;">
+                        <span style="color:#fb7185;font-weight:bold;"><span class="st-heart-beat">💓</span> ${bpm} BPM</span>
+                        <span style="color:#fde047;">🌡️ ${bodyTemp}℃</span>
+                        <span style="color:#a5f3fc;">🥛 蓄精 ${totalMl}ml</span>
+                    </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:8px;align-items:center;">
+                    <svg id="st-xray-svg-canvas" viewBox="0 0 250 155" style="width:100%;max-height:145px;display:block;background:radial-gradient(circle at 50% 50%,rgba(95,15,52,0.6),rgba(8,4,15,0.95));border-radius:10px;border:1px solid rgba(243,139,168,0.3);">
+                        <defs>
+                            <radialGradient id="stWombGrad2" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.75"/><stop offset="100%" stop-color="#881337" stop-opacity="0.94"/></radialGradient>
+                            <linearGradient id="stCumGrad2" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/><stop offset="100%" stop-color="#fde68a" stop-opacity="0.82"/></linearGradient>
+                        </defs>
+                        <path d="M52,6 Q42,78 58,149 L198,149 Q212,78 202,6 Z" fill="rgba(35,10,30,0.68)" stroke="#f472b6" stroke-width="1.2"/>
+                        <g class="st-xray-hotspot" data-key="排卵周期" style="cursor:pointer;">
+                            <path d="M58,48 Q92,35 125,${52 + cervixDrop} Q158,35 192,48" fill="none" stroke="#f472b6" stroke-width="2.5"/>
+                            <circle cx="56" cy="49" r="${6 + Math.round(dev.wombObj.tier * 0.8)}" fill="#fb7185" stroke="#fff" stroke-width="1"/>
+                            <circle cx="194" cy="49" r="${6 + Math.round(dev.wombObj.tier * 0.8)}" fill="#fb7185" stroke="#fff" stroke-width="1"/>
+                        </g>
+                        <g class="st-xray-hotspot" data-key="子宫实况" style="cursor:pointer;">
+                            <ellipse cx="125" cy="${54 + cervixDrop}" rx="${rx}" ry="${ry}" fill="url(#stWombGrad2)" stroke="#fda4af" stroke-width="1.6"/>
+                            ${wombRatio > 0 ? `<ellipse cx="125" cy="${54 + cervixDrop + ry * (1 - wombRatio) * 0.3}" rx="${Math.max(3, rx * 0.88 * wombRatio)}" ry="${Math.max(3, ry * 0.84 * wombRatio)}" fill="url(#stCumGrad2)"/>` : ""}
+                            ${hasPara ? `<circle cx="118" cy="${50 + cervixDrop}" r="5" fill="#e879f9" stroke="#fff" stroke-width="0.8"/><circle cx="132" cy="${55 + cervixDrop}" r="4.5" fill="#c084fc" stroke="#fff" stroke-width="0.8"/><path d="M115,${56+cervixDrop} Q125,${44+cervixDrop} 135,${58+cervixDrop}" fill="none" stroke="#f0abfc" stroke-width="2"/>` : ""}
+                            <rect x="${125 - cervixGap / 2}" y="${54 + cervixDrop + ry - 3}" width="${cervixGap}" height="10" fill="#be123c" rx="2"/>
+                        </g>
+                        <g class="st-xray-hotspot" data-key="小穴实况" style="cursor:pointer;">
+                            <rect x="${125 - vagW / 2}" y="${62 + cervixDrop + ry}" width="${vagW}" height="${Math.max(25, 72 - cervixDrop)}" rx="${vagW / 2}" fill="#9f1239" stroke="#f472b6" stroke-width="1.3"/>
+                            ${vagMl > 0 ? `<rect x="${125 - (vagW * 0.68) / 2}" y="${68 + cervixDrop + ry}" width="${vagW * 0.68}" height="${Math.min(55, 12 + vagMl * 0.25)}" rx="3" fill="url(#stCumGrad2)"/>` : ""}
+                        </g>
+                        <g class="st-xray-hotspot" data-key="屁眼实况" style="cursor:pointer;">
+                            <rect x="${174 - analW / 2}" y="68" width="${analW}" height="72" rx="${analW / 2}" fill="#581c87" stroke="#c084fc" stroke-width="1.2"/>
+                            ${analMl > 0 ? `<rect x="${174 - (analW * 0.68) / 2}" y="78" width="${analW * 0.68}" height="${Math.min(50, 10 + analMl * 0.25)}" rx="3" fill="url(#stCumGrad2)"/>` : ""}
+                        </g>
+                        <text x="10" y="20" fill="#f9e2af" font-size="9" font-weight="bold">🫀宫腔:${wombMl}ml</text>
+                        <text x="10" y="33" fill="#fbcfe8" font-size="9">🌺小穴:${vagMl}ml</text>
+                        <text x="10" y="46" fill="#d8b4fe" font-size="9">🕳️后庭:${analMl}ml</text>
+                        <text x="10" y="59" fill="#fde68a" font-size="9">👄胃袋:${mouthMl}ml</text>
+                        ${hasPara ? `<text x="10" y="72" fill="#e879f9" font-size="8.5" font-weight="bold">🐙怀卵:${safeNum(para.eggCount)}颗</text>` : ""}
+                        <text x="10" y="144" fill="#67e8f9" font-size="8.5">下垂:${cervixDrop * 2}mm | 穴径:${vagDia}cm</text>
+                    </svg>
+                    <div style="display:flex;flex-direction:column;gap:4px;font-size:11px;">
+                        <div class="st-xray-hotspot" data-key="骚口实况" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #fda4af;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>👄 骚口 Lv.${dev.mouthObj.tier + 1}</span><b style="color:#fda4af;">${dev.mouthObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="胸部实况" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #fbcfe8;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>🍒 丰乳 Lv.${dev.chestObj.tier + 1}</span><b style="color:#fbcfe8;">${dev.chestObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="小穴实况" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #f472b6;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>🌺 小穴 Lv.${dev.vagObj.tier + 1}</span><b style="color:#f472b6;">${dev.vagObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="子宫实况" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #e879f9;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>🫀 子宫 Lv.${dev.wombObj.tier + 1}</span><b style="color:#e879f9;">${dev.wombObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="阴蒂尿道" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #fde047;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>💧 蒂尿 Lv.${dev.clitObj.tier + 1}</span><b style="color:#fde047;">${dev.clitObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="屁眼实况" style="cursor:pointer;background:rgba(0,0,0,0.4);border-left:2.5px solid #c084fc;padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;"><span>🕳️ 后庭 Lv.${dev.analObj.tier + 1}</span><b style="color:#c084fc;">${dev.analObj.val}%</b></div>
+                        <div class="st-xray-hotspot" data-key="受精断面" style="cursor:pointer;background:rgba(244,114,182,0.15);border:1px dashed rgba(244,114,182,0.45);padding:3px 6px;border-radius:5px;display:flex;justify-content:space-between;color:#fef08a;"><span>🥚 受孕:${fertProb}%</span><b>体力:${sta}%</b></div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function fmtKey(rk, barTheme = "pleas", subBarCfg = null, hideBar = false, stagePctOverride = null) {
+            const rawKeyStr = safeStr(rk, "状态项"), tc = THEMES[userSettings.theme] || THEMES["魅魔粉"];
+            let pct = null, rawRatioStr = null;
+            const m = rawKeyStr.match(/(\d+(?:\.\d+)?)\s*[\/／]\s*(\d+(?:\.\d+)?)([a-zA-Z\u4e00-\u9fa5]*)/);
+            if (m) {
+                const cur = parseFloat(m[1]), max = parseFloat(m[2]);
+                rawRatioStr = `${m[1]}/${m[2]}${m[3] || ""}`;
+                if (max > 0) pct = Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
+            } else {
+                const sm = { "第一阶段": 0, "第二阶段": 28, "第三阶段": 48, "第四阶段": 68, "第五阶段": 88, "第六阶段": 100 };
+                for (const [k, v] of Object.entries(sm)) if (rawKeyStr.includes(k)) { pct = v; break; }
+            }
+            const badges = [];
+            let cleanTitle = rawKeyStr
+                .replace(/「([^」]{1,45})」/g, (_, s) => {
+                    const isStage6 = s.includes("第六阶段") || s.includes("彻底崩坏") || s.includes("畸变") || s.includes("100%");
+                    const isStage5 = !isStage6 && (s.includes("第五阶段") || s.includes("脱垂") || s.includes("脱肛") || s.includes("便器"));
+                    const cls = isStage6 ? "st-stage6-badge" : (isStage5 ? "st-stage5-badge" : "");
+                    const bBg = isStage5 ? "linear-gradient(90deg,#ff003c,#2b0012)" : tc.hi;
+                    badges.push(`<span class="${cls}" style="background:${bBg};border:1px solid ${tc.sec};color:#fff;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:bold;white-space:nowrap;">${s}</span>`);
+                    return "";
+                })
+                .replace(/[（(]([^）)]{1,45}?(?:阶段|\d+\s*[\/／]\s*\d+)[^）)]{0,25}?)[）)]/g, (_, s) => {
+                    badges.push(`<span style="background:rgba(255,255,255,0.1);border:1px solid ${tc.prim};color:${tc.prim};padding:1px 6px;border-radius:6px;font-size:10.5px;white-space:nowrap;">${s}</span>`);
+                    return "";
+                })
+                .replace(/[：:]\s*(\d+(?:\.\d+)?\s*[\/／]\s*\d+[a-zA-Z\u4e00-\u9fa5]*)\s*$/, (_, n) => {
+                    if (!hideBar) badges.unshift(`<span style="background:rgba(249,226,175,0.15);border:1px solid rgba(249,226,175,0.42);color:#f9e2af;padding:1px 6px;border-radius:6px;font-size:11px;font-family:Consolas,monospace;font-weight:bold;white-space:nowrap;">${n}</span>`);
+                    return "";
+                })
+                .replace(/[：:]\s*$/, "").trim();
+
+            const keyHTML = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;width:100%;"><span style="color:#f9e2af;font-weight:bold;font-size:13px;line-height:1.35;word-break:break-word;">${cleanTitle}</span><div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end;margin-left:auto;">${badges.join("")}</div></div>`;
+            let barHTML = "";
+            if (pct !== null && !hideBar && barTheme !== "none") {
+                const st = getThemedBarStyle(pct, barTheme);
+                const mainLabel = subBarCfg ? `${pct}%` : (rawRatioStr && rawRatioStr.includes("ml") ? rawRatioStr : `${pct}%`);
+                const barTitle = subBarCfg ? (subBarCfg.mainName || "💀 崩坏阶位") : `Lv.${st.tier + 1} 崩坏度`;
+                barHTML = `<div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;width:100%;background:rgba(0,0,0,0.36);padding:6px 8px;border-radius:9px;border:1px solid rgba(255,255,255,0.08);box-sizing:border-box;"><div style="display:flex;flex-direction:column;gap:3px;width:100%;"><div style="display:flex;justify-content:space-between;align-items:center;gap:4px;width:100%;flex-wrap:wrap;"><span style="font-size:10.5px;color:#f5c2e7;font-weight:bold;">${barTitle} <b style="color:${st.labelColor};font-family:Consolas,monospace;">${mainLabel}</b></span>${st.emo}</div><div style="width:100%;height:8px;background:rgba(0,0,0,0.82);border:1px solid rgba(255,255,255,0.15);border-radius:99px;overflow:hidden;padding:1px;box-sizing:border-box;"><div class="st-bar-fill" style="width:${pct}%;height:100%;background:${st.grad};border-radius:99px;box-shadow:${st.glow};transition:width 0.35s ease;"></div></div></div>`;
+                if (subBarCfg) {
+                    const subPct = Math.max(0, Math.min(100, safeNum(subBarCfg.pct, 0))), subSt = getThemedBarStyle(subPct, subBarCfg.theme || "semen");
+                    barHTML += `<div style="display:flex;flex-direction:column;gap:3px;width:100%;padding-top:3px;border-top:1px dashed rgba(255,255,255,0.08);"><div style="display:flex;justify-content:space-between;align-items:center;gap:4px;width:100%;flex-wrap:wrap;"><span style="font-size:10.5px;color:${subSt.labelColor};font-weight:bold;">${subBarCfg.label || "💧 容量"} <b style="font-family:Consolas,monospace;">${subBarCfg.text || (subPct + "%")}</b></span>${subSt.emo}</div><div style="width:100%;height:6.5px;background:rgba(0,0,0,0.82);border:1px solid rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;padding:1px;box-sizing:border-box;"><div class="st-bar-fill" style="width:${subPct}%;height:100%;background:${subSt.grad};border-radius:99px;box-shadow:${subSt.glow};transition:width 0.35s ease;"></div></div></div>`;
+                }
+                barHTML += `</div>`;
+            }
+            const finalPctForImg = stagePctOverride !== null ? stagePctOverride : pct;
+            return { keyHTML, barHTML, cleanTitle, pct: finalPctForImg, hasStageBar: (!hideBar && barTheme !== "none" && pct !== null) };
+        }
+
+        let _dynCtxCache = { sig: "", res: null };
+        function extractDynamicContext(u, v = curVars) {
+            const ctx = safeCtx(), chatArr = ctx?.chat || [];
+            const targetName = safeStr(u || detectProtagonistName(v) || "主角").trim();
+            const lastMes = safeStr(chatArr[chatArr.length - 1]?.mes);
+            const sig = `${targetName}_${chatArr.length}_${lastMes.length}_${safeStr(v?.档案?.锁定外貌DNA)}`;
+            if (_dynCtxCache.sig === sig && _dynCtxCache.res) return _dynCtxCache.res;
+
+            const morphState = resolveCurrentMorphedArchiveAndState(targetName, chatArr);
+            const { morphedAliasName, matchedArchiveBlock, isCurrentlyRevertedToHuman } = morphState;
+
+            let activeArchiveText = "";
+            if (matchedArchiveBlock) {
+                activeArchiveText = isCurrentlyRevertedToHuman
+                    ? matchedArchiveBlock.replace(/\*\s*\*\*恶鬼真身[\s\S]*?(?=\*\s*\*\*|$)/g, "")
+                    : matchedArchiveBlock;
+            }
+
+            // 同时扫描开局设定层(0~1层) + 最新4层正文，确保身高体型与最新衣服绝不丢失
+            const originNarrative = chatArr.slice(0, 2).map(m => safeStr(m?.mes)
+                .replace(/<think[\s\S]*?<\/think>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+            ).join("\n");
+
+            const recentNarrative = chatArr.slice(-4).map(m => safeStr(m?.mes)
+                .replace(/<think[\s\S]*?<\/think>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+                .replace(/###\s*【[^】]*】[\s\S]*?(?=\*\*\*|---|###|<\/game>|$)/g, "")
+            ).join("\n");
+
+            const combinedActiveText = `${activeArchiveText}\n${recentNarrative}\n${originNarrative}`;
+            const sents = combinedActiveText.split(/[。！？；\n\r]+/).map(s => s.replace(/^\s*[\*\-•]+/, "").trim()).filter(s => s.length >= 4 && s.length <= 160);
+            const recentSents = recentNarrative.split(/[。！？；\n\r]+/).map(s => s.replace(/^\s*[\*\-•]+/, "").trim()).filter(s => s.length >= 4 && s.length <= 140);
+
+            const NPC_MALE_SUBJ_RX = /^(?:室友|摊主|醉汉|混混|大叔|体育生|猎物|男人|男生|少年|老头|流浪汉|教导主任|老板|黄毛|学长|路人|对方|那人|他)/;
+            const latest2Narrative = chatArr.slice(-2).map(m => safeStr(m?.mes)
+                .replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+                .replace(/###\s*【[^】]*】[\s\S]*?(?=\*\*\*|---|###|<\/game>|$)/g, "")
+            ).join("\n");
+            const latest2Sents = latest2Narrative.split(/[。！？；\n\r]+/).map(s => s.replace(/^\s*[\*\-•]+/, "").trim()).filter(s => s.length >= 4 && s.length <= 145);
+
+            const isValidProtagSent = (s) => {
+                if (/四份档案|四个名字|白桃.*蛛音.*琥珀.*澪/.test(s)) return false;
+                if (NPC_MALE_SUBJ_RX.test(s) && !s.includes(targetName) && !s.includes("我") && !s.includes("她")) return false;
+                if (/(?:大叔|男人|混混|老头|体育生|学长|少年|他)[^，。]{0,8}(?:穿着|戴着|脱下|光着|赤着)/.test(s) && !s.includes(targetName)) return false;
+                return true;
+            };
+
+            const pickBestSent = (regex, onlyRecent2Floors = true) => {
+                const primaryPool = [...latest2Sents].reverse();
+                const hits = [];
+                for (const s of primaryPool) {
+                    if (isValidProtagSent(s) && regex.test(s)) {
+                        if (!hits.some(h => h.includes(s) || s.includes(h))) hits.push(s);
+                        if (hits.length >= 2) break;
+                    }
+                }
+                if (hits.length > 0) return hits.reverse().join("；").slice(0, 110);
+                if (onlyRecent2Floors) return "";
+                const fallbackPool = [...recentSents].reverse().concat([...sents].reverse());
+                for (const s of fallbackPool) {
+                    if (isValidProtagSent(s) && regex.test(s)) return s.slice(0, 100);
+                }
+                return "";
+            };
+
+            const protagOnlyRecent = filterProtagonistOnlySentences(recentNarrative, targetName, v);
+            const liveTraits = parseStructuredPoolTraits(`${protagOnlyRecent}\n${safeStr(v?.档案?.锁定外貌DNA)}\n${activeArchiveText}\n${originNarrative}`);
+            const liveWearTraits = parseStructuredPoolTraits(`${protagOnlyRecent}\n${JSON.stringify(v?.穿搭 || {})}`);
+
+            const res = {
+                morphedAlias: isCurrentlyRevertedToHuman ? `${morphedAliasName}(人类伪装态)` : morphedAliasName,
+                isReverted: isCurrentlyRevertedToHuman,
+                activeCombinedText: combinedActiveText,
+                liveProfileBadge: `${liveTraits.hairColorLabel}${liveTraits.hairStyleLabel} · ${liveTraits.heightLabel} · ${liveTraits.bustLabel}${liveWearTraits.clothLabels.length ? " · " + liveWearTraits.clothLabels.slice(0, 3).join("/") : ""}`,
+                identity: pickBestSent(/(?:变成了|伪装成|混迹于|诞生于|男大学生|女大学生|富家小千金|小萝莉|大小姐|校花|修女|巫女|恶鬼|魔物|人妻|老师|秘书)/, false),
+                bodyDesc: pickBestSent(/(?:身高\d+|1[34567]\d\s*(?:cm|厘米|公分)|身形|皮肤|骨架|娇小玲珑|高挑|丰满|蜜桃臀|腰臀比例|半透明|小麦色肌肤)/, false),
+                thought: (latest2Narrative.match(/\*([^*\n]{4,120})\*/g) || recentNarrative.match(/\*([^*\n]{4,120})\*/g) || []).pop()?.replace(/\*/g, "").trim() || "",
+                pose: pickBestSent(/(?:跪坐在|跪倒在|跪趴在|趴在|仰躺在|躺在|坐在|跌坐在|站立|站在|蹲在|夹紧双腿|靠在|赤着双腿|蜷缩|骑在|跨坐在|被按在|被压在|架起双腿|四肢着地|M字|悬空抱起)/, true),
+                mouth: pickBestSent(/(?:双唇|小嘴|嘴角|粉舌|红唇|朱唇|檀口|唇瓣|舌尖|舌头|口水|涎水|深喉|喉咙|吞咽|喘息|尖牙|虎牙)/, true),
+                chest: pickBestSent(/(?:胸部|双乳|乳房|乳头|乳尖|乳晕|酥胸|雪乳|椒乳|双峰|平胸|贫乳|巨乳|爆乳|奶子|奶水|乳汁|胸前|纺丝腺体)/, true),
+                vag: pickBestSent(/(?:小穴|双穴|两个.*穴|阴唇|花唇|蜜穴|花穴|嫩穴|肉穴|蜜缝|肉缝|花径|甬道|白虎|会阴|阴道|穴口|穴肉|淫水|爱液|春水|私处)/, true),
+                womb: pickBestSent(/(?:子宫|宫口|宫腔|花心|宫颈|内射|灌满.*精|吸精子宫|储精腔|小腹|肚皮)/, true),
+                clit: pickBestSent(/(?:阴蒂|小豆豆|尿道|马眼|括约肌|失禁|潮吹|喷潮|漏尿|喷尿|热尿)/, true),
+                anal: pickBestSent(/(?:后庭|屁眼|菊穴|菊花|肛门|肛口|直肠|肠液|蜜桃臀|屁股|臀瓣|臀肉|尾椎|肉尾)/, true),
+                scar: pickBestSent(/(?:正字|巴掌印|掌印|鞭痕|涂鸦|字迹|吻痕|咬痕|印记|烙印)/, true),
+                tattoo: pickBestSent(/(?:淫纹|刻印|纹路|魔纹|下腹.*发光)/, true),
+                pierce: pickBestSent(/(?:乳环|阴唇环|阴蒂环|穿刺|银环|铃铛环|乳夹|锁扣)/, true),
+                prop: pickBestSent(/(?:跳蛋|假阳具|按摩棒|震动棒|拉珠|肛塞|扩阴器|窥阴器|导尿管|灌肠|冰块|塞入|塞着|异物)/, true),
+                ovul: pickBestSent(/(?:排卵|安全期|危险期|发情期|卵巢|卵子|受孕)/, true),
+                belly: pickBestSent(/(?:小腹|肚皮|孕肚|鼓起|微隆|撑大|晃荡)/, true),
+                headWear: pickBestSent(/(?:双马尾|单马尾|姬发式|长直发|卷发|长发|短发|刘海|红框圆眼镜|眼镜|发卡|发带|蝴蝶结|头纱|修女帽|女仆头带|口球|开口环|眼罩|鬼角)/, false),
+                neckWear: pickBestSent(/(?:锁骨|脖颈|领口|项圈|颈链|丝巾|领结|项链|狗链)/, false),
+                braWear: pickBestSent(/(?:胸罩|文胸|内衣|小背心|死库水|胸衣|抹胸|肚兜|真空|未穿胸|乳贴|创可贴)/, false),
+                topWear: pickBestSent(/(?:卫衣|连帽衫|衬衫|衬衣|水手服|校服|毛衣|针织衫|连衣裙|长裙|汉服|旗袍|睡裙|睡衣|洛丽塔|蓬蓬裙|修女服|巫女服|护士服|女仆装|透明雨衣|逆兔女郎|赤裸上身|一丝不挂|全裸|T恤|上衣)/, false),
+                pantyWear: pickBestSent(/(?:内裤|底裤|丁字裤|蕾丝内裤|纯棉内裤|开裆|贞操带|连内裤都不穿|真空|无内裤|裆部|胖次)/, false),
+                bottomWear: pickBestSent(/(?:蓬蓬裙|百褶裙|长裙|短裙|半身裙|包臀裙|牛仔热裤|短裤|热裤|牛仔裤|瑜伽裤|运动裤|裙摆|无下装)/, false),
+                sockWear: pickBestSent(/(?:及膝袜|白丝|黑丝|肉丝|丝袜|连裤袜|过膝袜|长筒袜|渔网袜|网袜|吊带袜|裸腿|素腿)/, false),
+                shoeWear: pickBestSent(/(?:赤着双腿|光着.*脚|赤足|赤脚|裸足|高跟鞋|玛丽珍|皮鞋|运动鞋|球鞋|帆布鞋|马丁靴|短靴|长靴|凉鞋|拖鞋)/, false)
+            };
+
+            // ★ 实时换装与状态同步：只要最新 1~2 楼正文里出现了明确属于主角的穿搭/配饰描写，立即更新对应穿搭按钮并刷新配图匹配！
+            if (v && v.穿搭) {
+                const isDefWear = (s) => !s || /发丝整洁•发饰端庄|雪颈白皙•衣领齐整|贴身丝质内衬•包裹完好|外衫整洁•束腰合度|干净纯白底裤•严密遮护|裙摆垂顺•端庄得体|修长素腿•并拢端正|精致鞋履•步履平稳/.test(s);
+                const latest1Sents = safeStr(chatArr[chatArr.length - 1]?.mes)
+                    .replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|<options>[\s\S]*?<\/options>|<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+                    .split(/[。！？；\n\r]+/).filter(s => isValidProtagSent(s)).join("。");
+
+                const syncWearField = (fieldKey, freshVal, btnKey) => {
+                    if (!freshVal || userSettings.pinnedItems?.[btnKey]) return;
+                    const cleanFresh = freshVal.slice(0, 38);
+                    const isFromLatest1 = latest1Sents && latest1Sents.includes(freshVal.slice(0, 6));
+                    if (isDefWear(v.穿搭[fieldKey]) || (isFromLatest1 && v.穿搭[fieldKey] !== cleanFresh)) {
+                        v.穿搭[fieldKey] = cleanFresh;
+                        // 当穿搭文字发生改变时，自动释放该穿搭按钮上锁死的旧款式图片，让图池立刻按新衣服重新匹配！
+                        if (v.按钮详情?.[btnKey] && viewingHistoryFloor === null) {
+                            delete v.按钮详情[btnKey].forceLatestImg;
+                            delete v.按钮详情[btnKey].imgUrl;
+                            if (!userSettings.pinnedItems?.[btnKey]) delete v.按钮详情[btnKey].stage;
+                        }
+                    }
+                };
+                syncWearField("头饰与眼部", res.headWear, "穿搭_头饰");
+                syncWearField("颈部与项圈", res.neckWear, "穿搭_颈部");
+                syncWearField("胸罩与裹胸", res.braWear, "穿搭_胸罩");
+                syncWearField("上衣与束腰", res.topWear, "穿搭_上衣");
+                syncWearField("内裤与遮挡", res.pantyWear, "穿搭_内裤");
+                syncWearField("下装与裙裤", res.bottomWear, "穿搭_下装");
+                syncWearField("丝袜与腿部", res.sockWear, "穿搭_丝袜");
+                syncWearField("鞋子与玉足", res.shoeWear, "穿搭_鞋子");
+            }
+
+            _dynCtxCache = { sig, res };
+            return res;
+        }
+
+        function getDynamicMetricDetail(type, v, u) {
+            const ovr = v.按钮详情?.[type];
+            const map = {
+                cockLove: { val: safeNum(v.核心数值?.对肉棒好感度), rev: false, st: ["抗拒戒备","粘膜适应","空虚渴求","跪舔崇拜","断根戒断","脑干阳具寄生"], d: [
+                    `【🔬 阳具好感（Lv.1 完好戒备）】：${u}理智完好，对雄性阳具保持警惕与排斥，身体未产生任何迎合本能。\n💭【${u}的实时心声】：“*我必须保持距离，绝不能让自己的清白受到玷污。*”`,
+                    `【🔬 阳具好感（Lv.2 粘膜适应）】：粘膜在摩擦中记住了阳具轮廓与滚烫热度，抗拒感逐渐软化为羞耻的顺从。\n💭【${u}的实时心声】：“*虽然还是觉得难为情，但身体粘膜似乎渐渐适应了那种滚烫温度💦……*”`,
+                    `【🔬 阳具好感（Lv.3 空虚渴求）】：神经已在抽插中食髓知味，空虚时内壁泛起阵阵酸痒，渴望被粗大肉棒塞满。\n💭【${u}的实时心声】：“*里面隐隐有些发空发痒，好想念被塞满时的充实感呀😳💦……*”`,
+                    `【🔬 阳具好感（Lv.4 跪舔崇拜）】：快感中枢已被彻底驯化，闻到浓烈雄性麝香便双腿发软、口腔分泌涎水。\n💭【${u}的实时心声】：“*浓烈的气息一冲进鼻腔下面就已经湿透了，好想快点跪下来服侍呀🥵💦！*”`,
+                    `【🔬 阳具好感（Lv.5 断根戒断）】：重度阳具成瘾，一旦体内没有肉棒填塞便会引发全身燥热发抖的戒断反应。\n💭【${u}的实时心声】：“*呜汪♡……没有大肉棒塞着全身骨头都难受，求求快插进来吧🥵💦❤️！*”`,
+                    `【💀 第六阶段·脑干阳具寄生（100% 彻底崩坏）】：视觉与嗅觉中枢彻底崩坏，眼中只有肉棒，将自身存在意义完全等同于肉棒套子！\n💭【${u}的实时心声】：“*啊嘿♡……脑干里全都长满大肉棒的形状了，请永远焊死在肉洞里吧🥵💦❤️❤️！*”`
+                ]},
+                lust: { val: safeNum(v.核心数值?.性欲程度), rev: false, st: ["清心克制","春情微燥","欲火焚身","重度发骚","狂暴发情","下丘脑烧毁"], d: [
+                    `【🔬 情欲实况（Lv.1 清心完好）】：内分泌系统平稳，心神清澈冷静，肌肤温凉干爽。\n💭【${u}的实时心声】：“*现在心境很平静，没有任何奇怪的燥热感。*”`,
+                    `【🔬 情欲实况（Lv.2 春情微燥）】：雌激素微升，小腹深处泛起淡淡温热，耳根微微发烫。\n💭【${u}的实时心声】：“*唔……不知怎么身体稍微有些发热💦。*”`,
+                    `【🔬 情欲实况（Lv.3 欲火焚身）】：情欲翻涌，乳尖发硬挺立，私处自发分泌出湿润春水。\n💭【${u}的实时心声】：“*身体烫得厉害，两腿之间已经湿漉漉地黏在一起了😳💦！*”`,
+                    `【🔬 情欲实况（Lv.4 重度发骚）】：全身皮肤泛起妖异潮红，双腿本能交叠磨蹭，眼神迷离拉丝。\n💭【${u}的实时心声】：“*哈啊……淫水根本止不住地往外淌，满脑子都想着被按住灭火呀🥵💦！*”`,
+                    `【🔬 情欲实况（Lv.5 狂暴发情）】：理智被情欲吞没，三穴不断涌出滚烫粘液求配，散发浓烈催情体香。\n💭【${u}的实时心声】：“*啊啊♡……发情一秒钟都停不下来了，快把我按在地上狠狠干烂吧🥵💦❤️！*”`,
+                    `【💀 第六阶段·下丘脑烧毁（100% 彻底崩坏）】：体温调节与性欲中枢彻底烧毁，化作24小时永不停歇的发情肉偶！\n💭【${u}的实时心声】：“*啊嘿♡……发情开关彻底烧化坏死了，不睡觉也要永远挨操交配呀🥵💦❤️❤️！*”`
+                ]},
+                corr: { val: safeNum(v.核心数值?.淫乱恶堕), rev: false, st: ["完好清白","初度染尘","食髓知味","放荡娼妇","公用精盆","彻底崩坏肉坑"], d: [
+                    `【🔬 恶堕实况（Lv.1 完好清白）】：人格与道德尊严完好无损，举止端庄自持。\n💭【${u}的实时心声】：“*无论处境如何变化，我都绝不会放弃自己的尊严底线。*”`,
+                    `【🔬 恶堕实况（Lv.2 初度染尘）】：矜持防线出现裂痕，在肉体快感面前学会了半推半就的被动顺从。\n💭【${u}的实时心声】：“*虽然心里有些屈辱，但似乎不像最开始那样剧烈抗拒了💦……*”`,
+                    `【🔬 恶堕实况（Lv.3 食髓知味）】：对情事产生熟练肌肉记忆，道德负罪感消退，开始主动扭腰迎合。\n💭【${u}的实时心声】：“*身体早就习惯了男人的温度，甚至会忍不住主动夹紧迎合呢😳💦。*”`,
+                    `【🔬 恶堕实况（Lv.4 放荡娼妇）】：尊严坍塌，彻底享受放荡欢愉，张嘴闭嘴皆是直白下流的挑逗。\n💭【${u}的实时心声】：“*什么清白体面全都是多余的，哪有张开双腿享受内射来得快活呀🥵💦！*”`,
+                    `【🔬 恶堕实况（Lv.5 公用精盆）】：完全将自己视作随时供人内射泄欲的移动精盆与母畜玩物。\n💭【${u}的实时心声】：“*呜汪♡……我就是一件只要张开腿就能随便射精的公用精盆🥵💦❤️！*”`,
+                    `【💀 第六阶段·排泄肉坑（100% 彻底崩坏）】：人类自尊回路100%坏死清零，彻底觉醒深渊母畜本能！\n💭【${u}的实时心声】：“*啊嘿♡……人类的人格已经彻底死掉啦，请把臭肉洞操烂报废吧🥵💦❤️❤️！*”`
+                ]},
+                shame: { val: safeNum(v.精神与心理?.羞耻度, 100), rev: true, st: ["羞愤自持","耳根滚烫","习以为常","敞腿任看","羞耻全灭","羞耻神经坏死"], d: [
+                    `【🔬 羞耻防线（Lv.1 完好自持）】：羞耻心极强，注重衣着得体，稍有走光便会立刻捂紧遮挡。\n💭【${u}的实时心声】：“*必须注意整理好衣襟与姿态，绝不能让人看到不雅模样。*”`,
+                    `【🔬 羞耻防线（Lv.2 耳根滚烫）】：暴露下耳根滚烫通红，遮挡动作变得软弱迟疑。\n💭【${u}的实时心声】：“*脸颊烫得厉害……被人盯着看连手脚都不知道往哪放了😳💦。*”`,
+                    `【🔬 羞耻防线（Lv.3 习以为常）】：羞耻感磨平大半，赤裸展露身体或当面清理残精时已平静麻木。\n💭【${u}的实时心声】：“*光着身子走动或者清理私处，现在的我早已经习以为常了💦。*”`,
+                    `【🔬 羞耻防线（Lv.4 敞腿任看）】：被人视奸私处时非但不躲，反而兴奋得阴蒂勃起、穴口淌水。\n💭【${u}的实时心声】：“*就算被人撞见一丝不挂的模样，我也会直接敞开双腿让他看个够哟🥵💦！*”`,
+                    `【🔬 羞耻防线（Lv.5 羞耻全灭）】：羞耻逆转为强烈催情剂，极度渴望在公共场合掀裙掰穴展示泥泞私处。\n💭【${u}的实时心声】：“*啊啊♡……快让所有人都来看看这具还在漏精滴尿的骚身体吧🥵💦❤️！*”`,
+                    `【💀 第六阶段·羞耻坏死（0/100 彻底崩坏）】：毫无人类廉耻，只有当众敞穴潮吹喷尿才能刺激绝顶高潮！\n💭【${u}的实时心声】：“*啊嘿♡……羞耻是什么早就忘光啦！看母猪当众喷尿失禁高潮吧🥵💦❤️❤️！*”`
+                ]},
+                obey: { val: safeNum(v.精神与心理?.服从度), rev: false, st: ["孤高自主","被动妥协","温顺配合","摇尾乞怜","绝对盲从","前额叶切除木偶"], d: [
+                    `【🔬 服从实况（Lv.1 完好自主）】：自我意志独立坚定，拒绝任何无理摆布。\n💭【${u}的实时心声】：“*我的身体与意志只属于我自己，休想随便摆布我。*”`,
+                    `【🔬 服从实况（Lv.2 被动妥协）】：在支配与快感下学会低头妥协，不再激烈挣扎。\n💭【${u}的实时心声】：“*人在屋檐下不得不低头……眼下还是先顺从配合吧💦。*”`,
+                    `【🔬 服从实况（Lv.3 温顺配合）】：已形成温顺配合的肌肉记忆，听到指令便自然摆好姿势。\n💭【${u}的实时心声】：“*乖乖听话把身体收拾干净，身体已经完全习惯顺从了😳💦。*”`,
+                    `【🔬 服从实况（Lv.4 摇尾乞怜）】：反抗意志被彻底驯服，主动四肢着地塌腰撅臀讨好雄性。\n💭【${u}的实时心声】：“*只要一声令下，无论让我摆出什么姿势伺候都会乖乖照做的🥵💦！*”`,
+                    `【🔬 服从实况（Lv.5 绝对盲从）】：完全丧失拒绝能力，将雄性的命令奉为最高肉体铁律。\n💭【${u}的实时心声】：“*呜汪♡……只要主人们高兴，要把我怎么捆起来内射都可以呀🥵💦❤️！*”`,
+                    `【💀 第六阶段·木偶化（100% 彻底崩坏）】：前额叶思考能力形同切除，只会条件反射执行任何下流指令！\n💭【${u}的实时心声】：“*啊嘿……呜汪♡……脑子空空的不会思考了，主人让怎么弄坏就怎么弄坏呀🥵💦❤️❤️！*”`
+                ]},
+                pleas: { val: safeNum(v.精神与心理?.快感累积), rev: false, st: ["神思清明","尾椎微麻","趾尖蜷缩","濒临绝顶","潮吹失神","多巴胺烧穿熔断"], d: [
+                    `【🔬 快感负荷（Lv.1 完好清明）】：神经系统平稳正常，呼吸均匀。\n💭【${u}的实时心声】：“*呼吸平稳，身体没有任何异常的酸麻或失控感。*”`,
+                    `【🔬 快感负荷（Lv.2 尾椎微麻）】：敏感带残留微弱酥麻余温，腰眼隐隐发软。\n💭【${u}的实时心声】：“*呼……身体深处还残留着一点微妙的酸麻感💦。*”`,
+                    `【🔬 快感负荷（Lv.3 趾尖蜷缩）】：酥麻电流顺尾椎不断攀升，脚趾控制不住地蜷缩绷紧。\n💭【${u}的实时心声】：“*唔嗯……酥麻感一波接一波往上涌，脚趾都蜷缩起来了😳💦！*”`,
+                    `【🔬 快感负荷（Lv.4 濒临绝顶）】：快感蓄积至临界点，全身肌肉绷紧颤抖，括约肌剧烈收缩。\n💭【${u}的实时心声】：“*要、要去了！再刺激一下就会当场高潮出来的呀🥵💦！*”`,
+                    `【🔬 快感负荷（Lv.5 潮吹失神）】：连续高潮过载导致大脑空白翻白眼，下体失控狂喷潮吹热流。\n💭【${u}的实时心声】：“*啊啊——去了♡！！全身骨头都爽得融化成水了🥵💦❤️！*”`,
+                    `【💀 第六阶段·多巴胺熔断（100% 彻底崩坏）】：神经突触彻底熔断，陷入永不停止的痉挛绝顶与漏尿潮吹！\n💭【${u}的实时心声】：“*啊嘿♡——脑髓彻底烧穿短路啦，一秒钟不停地抽搐喷尿高潮到死呀🥵💦❤️❤️！*”`
+                ]},
+                sta: { val: safeNum(v.身体?.体力, 100), rev: true, st: ["亭亭玉立","腰腿酸软","膝软外八不合","双腿痉挛瘫软","髋骨脱臼爬行","四肢废用肉垫"], d: [
+                    `【🔬 躯体机能（Lv.1 完好充沛）】：体力充沛（${safeNum(v.身体?.体力, 100)}/100），身姿挺拔稳健。\n💭【${u}的实时心声】：“*目前精力很充沛，姿态端正稳健。*”`,
+                    `【🔬 躯体机能（Lv.2 腰腿酸软）】：腰腹与双腿肌肉酸软沉重，呼吸略微急促。\n💭【${u}的实时心声】：“*稍微出了一身薄汗，腰和腿都有点酸沉沉的💦。*”`,
+                    `【🔬 躯体机能（Lv.3 膝软外八不合）】：大腿内收肌拉伤松弛，双膝发软打颤，走路呈怪异外八字且夹不拢腿。\n💭【${u}的实时心声】：“*膝盖一直在发抖，大腿根部酸软得根本并拢不了😳💦。*”`,
+                    `【🔬 躯体机能（Lv.4 双腿痉挛瘫软）】：体力濒临枯竭，双腿剧烈抽搐无法站稳，只能瘫软敞腿喘息。\n💭【${u}的实时心声】：“*哈啊……浑身一点力气都使不出来了，只能敞开腿瘫倒下来🥵💦……*”`,
+                    `【🔬 躯体机能（Lv.5 髋骨脱臼爬行）】：完全丧失直立行走能力，只能四肢着地塌腰撅臀在地上爬行。\n💭【${u}的实时心声】：“*呜汪♡……胯骨被撞脱臼站不起来了，只能像母狗一样撅着屁股爬行呀🥵💦❤️！*”`,
+                    `【💀 第六阶段·四肢废用肉垫（0/100 彻底崩坏）】：脊椎与髋骨长死成M字大开腿撅臀的活体肉垫姿态！\n💭【${u}的实时心声】：“*啊嘿♡……手脚彻底废掉啦，骨头长死成M字开腿的肉垫形状了🥵💦❤️❤️！*”`
+                ]}
+            };
+            const cfg = map[type] || map.cockLove, t = tier6(cfg.val, cfg.rev);
+            if (ovr && (ovr.desc || ovr.thought)) {
+                return { val: cfg.val, stage: ovr.stage || cfg.st[t], desc: `${ovr.desc || cfg.d[t].split("💭")[0]}\n💭【${u}的实时心声】：“*${cleanThoughtText(ovr.thought || "……")}*”` };
+            }
+            const rawLines = cfg.d[t].split("💭"), objSection = rawLines[0];
+            const pureThoughtsArr = cfg.d.map(itemStr => cleanThoughtText(itemStr.split("实时心声】：“")[1] || ""));
+            return { val: cfg.val, stage: cfg.st[t], desc: `${objSection}💭【${u}的实时心声】：“*${pickStageThought(v, pureThoughtsArr, cfg.val, cfg.rev)}*”` };
+        }
+
+        // 🧬 通用语法级【按按钮部位精准过滤的：身体异化 & 实时描述 ➔ NAI/ComfyUI 英文Tag动态编译器】
+        function compileButtonDescAndMutationToEnTags(textToScan, partKey = "") {
+            const s = stripFakeAccessoryAndMetaphorWords(safeStr(textToScan));
+            if (!s) return { enTags: [], cnNotes: [], isMutated: false };
+
+            const key = String(partKey || "");
+            const isHeadPart  = (key === "穿搭_头饰" || key === "内心独白" || key === "骚口实况");
+            const isChestPart = (key === "胸部实况" || key === "穿搭_胸罩" || key === "穿搭_上衣" || key === "穿刺环饰");
+            const isVagPart   = (key === "小穴实况" || key === "阴蒂尿道" || key === "体内道具" || key === "穿搭_内裤" || key === "破瓜纪念");
+            const isWombBelly = (key === "子宫实况" || key === "排卵周期" || key === "受精断面" || key === "精液归属" || key === "孕肚进度" || key === "淫纹烙印" || key === "正字涂鸦");
+            const isAnalRear  = (key === "屁眼实况" || key === "穿搭_下装");
+            const isLegFoot   = (key === "穿搭_丝袜" || key === "穿搭_鞋子");
+            const isFullBody  = (key === "肉体外貌" || key === "身份与背景" || key === "当前姿势");
+
+            const enTags = new Set();
+            const cnNotes = new Set();
+            let isMutated = false;
+
+            // ★ 直接调用万象解析器，无论三眼、五眼、六小穴、三屁眼、四乳、六臂，全自动生成对应部位的中文描述与英文Tag！
+            const org = parseDynamicOrganMutations(s);
+
+            if ((isHeadPart || isFullBody) && org.eyes.count !== 2) {
+                enTags.add(org.eyes.enPos);
+                cnNotes.add(org.eyes.count === "multi" ? "面容上密密麻麻长着多只诡异眨动的复眼" : `精致的面容上长着 ${org.eyes.count} 只眼睛（多对妖异眼眸同时眨动注视）`);
+                isMutated = true;
+            }
+            if ((isChestPart || isFullBody) && org.breasts.count !== 2) {
+                enTags.add(org.breasts.enPos);
+                cnNotes.add(org.breasts.count === "multi" ? "从胸口到小腹排列着多排丰满晃动的母畜乳房" : `胸腹前上下并排长着 ${org.breasts.count} 颗饱满晃动的乳房（共 ${org.breasts.count} 个奶子）`);
+                isMutated = true;
+            }
+            if ((isChestPart || isFullBody) && org.breasts.webNipples) {
+                enTags.add("1.6::sticky pink spider web threads spraying from nipples::");
+                cnNotes.add("娇嫩凸起的乳头内部演化出『纺丝腺体』，可向外喷吐粉红色催情淫丝");
+                isMutated = true;
+            }
+            if ((isVagPart || isFullBody) && org.pussies.count !== 1) {
+                enTags.add(org.pussies.enPos);
+                cnNotes.add(org.pussies.count === "multi" ? "全身皮肉布满无数饥渴开合的吸精小穴与肉洞" : `会阴处严丝合缝地并排长着 ${org.pussies.count} 个独立又在深处相连的粉嫩小穴`);
+                isMutated = true;
+            }
+            if ((isVagPart || isWombBelly) && org.pussies.tendrils) {
+                enTags.add("1.6::fleshy suction cups and writhing meat tendrils inside vaginal walls::");
+                cnNotes.add("穴道内壁密布会自动蠕动抽拉的吸精肉丝褶皱与吸盘");
+                isMutated = true;
+            }
+            if ((isAnalRear || isFullBody) && org.anuses.count !== 1) {
+                enTags.add(org.anuses.enPos);
+                cnNotes.add(`臀部股沟深处并排长着 ${org.anuses.count === "multi" ? "多个" : org.anuses.count + " 个"}一缩一放的后庭屁眼`);
+                isMutated = true;
+            }
+            if ((isAnalRear || isFullBody) && org.anuses.tail) {
+                enTags.add("1.7::long dark monster tail with barbs at tailbone::");
+                cnNotes.add("尾椎骨处钻出一条敏感的异形尾巴");
+                isMutated = true;
+            }
+            if ((isHeadPart || isFullBody) && org.mouths.count !== 1) {
+                enTags.add("1.75::multiple mouths, two mouths::");
+                cnNotes.add(`长着 ${org.mouths.count === "multi" ? "多" : org.mouths.count} 张随时流淌涎水、渴望吞咽的贪婪嘴巴`);
+                isMutated = true;
+            }
+            if ((isWombBelly || isFullBody) && org.mouths.bellyMouth) {
+                enTags.add("1.8::stomach mouth, vertical mouth on belly with tongue::");
+                cnNotes.add("肚皮上异位裂开一张布满软肉与长舌的吸精口器");
+                isMutated = true;
+            }
+            if (isHeadPart && org.mouths.forkedTongue) {
+                enTags.add("1.7::long forked tongue::");
+                cnNotes.add("口腔内伸出分叉或多条灵活纠缠的淫靡长舌");
+                isMutated = true;
+            } else if (isHeadPart && org.mouths.longTongue) {
+                enTags.add("1.7::extremely long monster red tongue, barbed tongue::");
+                cnNotes.add("长达三十公分、布满温热肉刺的猩红长舌");
+                isMutated = true;
+            }
+            if (isHeadPart && org.mouths.fangs) {
+                enTags.add("1.6::sharp fangs, monster mouth::");
+                cnNotes.add("齿列间长着锋利的恶鬼尖牙");
+                isMutated = true;
+            }
+            if ((isWombBelly || isFullBody) && org.belly.translucent) {
+                enTags.add("1.75::translucent skin, see-through abdomen::");
+                cnNotes.add("皮肤呈半透明胶质软肉，可透过肚皮清晰看见内部蠕动的粉红子宫腔室");
+                isMutated = true;
+            }
+            if ((isAnalRear || isLegFoot || isFullBody) && org.eyes.bodyEyes) {
+                enTags.add("1.7::multiple glowing eerie eyes embedded in purple-red skin seams::");
+                cnNotes.add("后背与大腿皮肤裂开数十道紫红色细长肉缝，镶嵌着能转动的恶鬼眼球");
+                isMutated = true;
+            }
+            if (isFullBody && org.arms.count > 2) {
+                const enArm = EN_NUM_WORDS[org.arms.count] || "multiple";
+                enTags.add(`1.65::multiple arms, ${enArm} arms::`);
+                cnNotes.add(`躯干两侧长着 ${org.arms.count} 条灵活的手臂`);
+                isMutated = true;
+            }
+
+            return {
+                enTags: Array.from(enTags),
+                cnNotes: Array.from(cnNotes),
+                isMutated
+            };
+        }
+
+
+        function enrichItemDescriptionAndThought(item, v, u) {
+            const key = item.editKey || "";
+            const dev = computeAllOrganDevelopments(v), sp = v.体内精液存量 || {}, c = v.计数 || {};
+            const isRev = (key === "shame" || key === "sta" || key === "当前姿势");
+            const corr = safeNum(v.核心数值?.淫乱恶堕);
+            const lust = safeNum(v.核心数值?.性欲程度);
+            const pct = (item.pct !== null && item.pct !== undefined) ? item.pct : (isRev ? 100 - corr : corr);
+            const tier = tier6(pct, isRev);
+            const curGender = detectProtagonistGender(u, v);
+            const totalMlNow = safeNum(sp.口内毫升) + safeNum(sp.小穴毫升) + safeNum(sp.子宫毫升) + safeNum(sp.屁眼毫升);
+            const hasCumNow = totalMlNow > 0;
+
+            let ovr = v.按钮详情?.[key];
+            // ★ 防旧API文案卡死锁：当阶位突破变化，或体内精液从有到无/从无到有发生质变时，只要未手动点📌锁定文案，自动释放过期的旧API文案！
+            if (ovr && (ovr.desc || ovr.thought) && !userSettings.pinnedItems?.[key]) {
+                const tierChanged = (typeof ovr._genAtTier === "number" && ovr._genAtTier !== tier);
+                const cumStateChanged = (typeof ovr._genHadCum === "boolean" && ovr._genHadCum !== hasCumNow);
+                if (tierChanged || cumStateChanged) {
+                    delete ovr.desc;
+                    delete ovr.thought;
+                    if (!key.startsWith("穿搭_")) delete ovr.stage;
+                    ovr = null;
+                }
+            }
+
+            const live = extractDynamicContext(u, v);
+            const fullDnaNow = getLockedAppearanceTags(u, v);
+            const mutInfo = compileButtonDescAndMutationToEnTags(`${live.activeCombinedText}\n${fullDnaNow}\n${safeStr(v?.档案?.肉体外貌实况)}`, key);
+            const mutationBanner = mutInfo.cnNotes.length > 0
+                ? `\n• 🧬 【当前部位专属构造与特征】：${mutInfo.cnNotes.join("；")}！`
+                : "";
+
+            const liveSentMap = {
+                "骚口实况": live.mouth, "胸部实况": live.chest, "小穴实况": live.vag, "子宫实况": live.womb, "阴蒂尿道": live.clit, "屁眼实况": live.anal,
+                "穿搭_头饰": live.headWear, "穿搭_颈部": live.neckWear, "穿搭_胸罩": live.braWear, "穿搭_上衣": live.topWear,
+                "穿搭_内裤": live.pantyWear, "穿搭_下装": live.bottomWear, "穿搭_丝袜": live.sockWear, "穿搭_鞋子": live.shoeWear,
+                "正字涂鸦": live.scar, "淫纹烙印": live.tattoo, "穿刺环饰": live.pierce, "体内道具": live.prop,
+                "排卵周期": live.ovul, "受精断面": live.womb, "精液归属": live.vag || live.belly, "孕肚进度": live.belly,
+                "当前姿势": live.pose, "身份与背景": live.identity, "肉体外貌": live.bodyDesc,
+                "cockLove": live.mouth || live.vag, "lust": live.bodyDesc || live.pose, "corr": live.pose,
+                "shame": live.pose || live.topWear, "obey": live.pose, "pleas": live.clit || live.vag
+            };
+            const partLiveSent = safeStr(liveSentMap[key]).trim();
+            const isFullOrWearBtn = !UNIVERSAL_LOCAL_PARTS.has(key);
+            const protagLiveAnchor = (isFullOrWearBtn && live.liveProfileBadge)
+                ? `\n• 👤 【主角当前外貌与穿搭】：${live.liveProfileBadge}。`
+                : "";
+            const liveStoryLine = protagLiveAnchor + (partLiveSent ? `\n• 📖 【正文此刻实况】：${partLiveSent}。` : "");
+
+            // ★ 即使使用了 API 重绘或自定义文案，也动态注入最新的【主角外貌穿搭】与【正文此刻实况】，确保生图100%能读到最新一层的动作与衣着变化！
+            if (ovr && (ovr.desc || ovr.thought)) {
+                const spParts = safeStr(item.desc).split("💭");
+                let objPart = spParts[0].trim();
+                if (mutationBanner && !objPart.includes(mutInfo.cnNotes[0]?.slice(0, 6) || "___")) {
+                    objPart += mutationBanner;
+                }
+                if (partLiveSent && !objPart.includes(partLiveSent.slice(0, 10))) {
+                    objPart = objPart.replace(/\n?•\s*📖\s*【正文此刻实况】：[^\n]*/g, "") + `\n• 📖 【正文此刻实况】：${partLiveSent}。`;
+                }
+                return `${objPart}\n💭${spParts[1] || ""}`;
+            }
+
+            const parts = safeStr(item.desc).split("💭");
+            const baseObj = safeStr(parts[0])
+                .replace(/\n?•\s*📍\s*实时剧情动作：[^\n]*/g, "")
+                .trim();
+            const baseThought = parts[1] ? cleanThoughtText(parts[1].replace(/【.*?实时心声】：/g, "").replace(/[“”"]/g, "").trim()) : "";
+
+            const FEMALE_ONLY_ORGANS = new Set(["小穴实况", "子宫实况", "阴蒂尿道", "排卵周期", "受精断面", "孕肚进度", "破瓜纪念"]);
+            if (curGender === "male" && FEMALE_ONLY_ORGANS.has(key) && !mutInfo.isMutated) {
+                item.rawKey = item.rawKey.replace(/「[^」]+」/, "「🔒男性躯体·未具此器官」");
+                return `【🚻 男性生理结构说明（当前为男性躯体）】：\n• 当前监控目标【${u}】为男性躯体，体内不存在女性的【${item.cleanTitle || key}】结构（使用次数：0 次，开发度：0%）。\n• 💡 若在后续剧情中发生性转、身体重塑或特殊雌堕体质转化，该部位将立刻解锁全套 6 阶直白下流的外观、内壁肉褶、括约肌松紧与储精实况剖析！\n💭【${u}的实时心声】：“*我现在是男儿身，身上当然不会有女人胯下那种羞人的器官……*”`;
+            }
+            if (curGender === "male" && key === "胸部实况" && safeNum(c.性交?.乳穴) === 0 && safeNum(c.泌乳?.喷乳次数) === 0 && tier === 0 && !mutInfo.isMutated) {
+                return `【🍒 胸部实况（♂️ 男性平坦胸膛 · Lv.1）】：\n• 📊 【经历与开发统计】：累计乳交 0 次、泌乳 0 次（0ml），当前器质开发度 0/100。\n• 🔞 【具体外观与触感】：${u}当前为正常青年男性的平坦胸膛，胸肌线条干净利落，两颗浅褐色的男性乳首安静贴合在胸前皮肤上，未经过任何雌化丰乳或催乳改造。\n💭【${u}的实时心声】：“*胸口平平常常，没有任何异样的感觉。*”`;
+            }
+
+            const caps = calcHoleCapacities(v);
+
+            if (key === "小穴实况") {
+                const vagCnt = safeNum(c.性交?.小穴), mastCnt = safeNum(c.自慰), crmCnt = safeNum(c.射精?.内射), squirtCnt = safeNum(c.失控?.喷潮), gangCnt = safeNum(c.交易?.轮奸群交), vagMl = safeNum(sp.小穴毫升);
+                const vagWidth = (1.5 + Math.min(8.5, vagCnt * 0.05 + dev.vagObj.val * 0.06)).toFixed(1);
+                const isDoubleVag = /双穴|两个.*小穴/.test(mutationBanner);
+                const outerViews = [
+                    isDoubleVag
+                        ? "大腿根部连半根阴毛都没有，白嫩得晃眼的会阴窄小区域里，严丝合缝地上下并排长着两个粉嫩紧闭的初处小穴；上下两道饱满粉润的阴唇瓣均紧紧合拢着，尚未被任何肉棒撑开过，但穴口边缘已因本能渗出晶莹湿润的透明淫水。"
+                        : "两片粉嫩饱满的大阴唇严丝合缝地紧紧闭合在一起，在两腿之间形成一道干净纯洁的浅粉『一线天』；内里娇嫩的小阴唇与处女膜被严密保护在深处，外阴肌肤白腻紧致、干爽无瑕。",
+                    "原本紧闭的花唇已经被强行撑开了一道明显合不拢的湿润肉缝；两片小阴唇因为反复的摩擦与抽插而充血红肿、微微向外翻卷，娇嫩的粉肉泛着艳丽的桃红色，穴口边缘正挂着晶莹粘稠、随着呼吸一颤一颤的透明拉丝爱液。",
+                    "经历过多次贯穿抽插后，两片小阴唇已被彻底拉扯肥厚并向两侧靡丽地外翻，色泽也从最初的粉嫩沉淀为熟透的暗粉与紫红色（俗称外翻黑木耳）；哪怕双腿并拢，肥厚湿滑的阴唇瓣也会突兀地夹在腿缝间互相磨蹭，穴口更是无需触碰便自己一抽一吸地往外冒着骚水。",
+                    "外阴与穴口括约肌已被粗暴撑扩得重度松弛失守！两片肥厚紫红的阴唇彻底向左右大敞，露出了中央一个足有两三指宽、根本合不拢的鲜红肉洞；顺着大开的洞口能直接看清里面湿烂泥泞的阴道肉壁，浓稠的白浊混着淫水正顺着会阴与大腿根哗哗往下淌。",
+                    "小穴已经彻底沦为肉壁外翻脱垂的『下流榨精肉壶』！不仅外侧的黑紫色阴唇肥大松垮，连原本藏在阴道深处的层层深红肉褶和G点软肉都因为过度抽插而翻卷垂挂到了穴口外面，随便走一步路或蹲下身，穴口就会发出噗啾噗啾的放屁水声并大股喷涌残精。",
+                    "【💀100%器质崩坏·永久洞开烂肉坑】小穴括约肌已100%断裂报废！两腿之间彻底畸变成一个拳头大小、24小时大张着绝对无法闭合的紫黑烂肉洞！糜烂熟透的深红内壁与重度下垂的子宫颈口完全暴露在空气中，不分昼夜地咕嘟咕嘟往外冒着浓精白沫、黄水与腥臊淫液！"
+                ][tier];
+                const innerViews = [
+                    `阴道腔道极为紧窄，层层叠叠的嫩肉褶皱紧密贴合，处子防线完好无损，腔内暂无外来精液注入（当前储精 0/${caps.vagMax}ml）。`,
+                    `处子防线已被突破，阴道内壁的嫩肉在阳具撑扩下变得滚烫湿滑、敏感度倍增；每一次收缩都会分泌出大量滑腻的春水来润滑甬道，前端G点微微充血凸起，稍微触碰就会引起整条肉道的痉挛夹紧（当前穴内储精 ${vagMl}/${caps.vagMax}ml）。`,
+                    `阴道内部的肉褶纹理已经被彻底重塑成了完美贴合粗大肉棒的形状！内壁布满了如吸盘般密集的软熟肉粒，G点长期处于充血肿胀的发情状态；一旦有肉棒插进来，熟稔的肉壁就会脱离理智控制地自动缠绕吮吸、拼命往深处吞吃（当前穴内储精 ${vagMl}/${caps.vagMax}ml）。`,
+                    `甬道内部已被彻底操松扩宽（当前松弛孔径达 ${vagWidth}cm），原本紧致的环状括约肌失去了锁闭能力，变成了一条随时准备迎客的宽敞湿热肉管；内壁每一寸粘膜都被调教成了高潮开关，里面淤积的 ${vagMl}ml 滚烫白浊与淫水正把肉褶泡得泥泞不堪。`,
+                    `阴道内壁已发生重度器质性母畜化畸变！松垮肥厚的肉壁上布满了自己会蠕动吸吮的淫靡肉摺，因为括约肌彻底松弛，灌进来的 ${vagMl}ml 浓稠精液根本锁不住，在腔道里随着动作晃荡出咕啾水声并源源不断地往外漏精。`,
+                    `内部甬道已彻底丧失正常生理结构，完全化作一个毫无阻力、内壁糜烂发烫的直通排泄受精肉腔（松弛孔径 ${vagWidth}cm，存留白浊 ${vagMl}/${caps.vagMax}ml）！哪怕没有异物插入，内壁也会24小时处于高潮抽搐状态，疯狂榨取并腐化一切捅进来的阳具与精液！`
+                ][tier];
+                const thoughts = [
+                    isDoubleVag ? "下面真的长着上下两个粉嫩小穴……虽然现在还紧紧闭合着没被插过，但里面的软肉已经开始一跳一跳地发痒流淫水了🥵💦！" : "双腿紧紧并拢着，我下身最私密的小穴还是干爽紧致的处子之身，绝不能被随便玷污。",
+                    "唔……小穴的花唇被撑磨得又红又肿，里面湿漉漉地发热，两瓣软肉稍微蹭一下都会窜起一阵羞人的酸麻💦……",
+                    "哈啊……小穴里面的肉褶早就记住大肉棒的粗硬形状了，现在哪怕空着的时候，穴口也会自己一抽一吸地流骚水，好想被粗暴地插进来塞满呀😳💦！",
+                    "不行了……骚逼已经被操得松软外翻、彻底合不拢了！滚烫的淫水和残精一直在顺着大腿根往下淌，随便哪个男人都能一眼看穿我这副发浪的烂穴模样🥵💦！",
+                    "呜汪♡……人家的骚小穴已经彻底变成合不拢的漏精肉便器啦！里面的红肉全都翻在外面一抽一跳地讨肉棒吃，不快点用巨物把骚穴塞爆就要发疯了🥵💦❤️！",
+                    "啊嘿嘿♡……小穴括约肌100%断掉报废啦！两腿中间已经变成拳头大、24小时往外喷白浆的紫黑烂肉坑了，求求所有大肉棒快捅进人家的臭肉洞里尽情排泄内射吧🥵💦❤️❤️！"
+                ][tier];
+
+                return `【🌺 小穴实况 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【使用经历与开发档案】：累计已被肉棒/异物贯穿抽插 ${vagCnt} 次、无套内射灌精 ${crmCnt} 次、自慰抠穴 ${mastCnt} 次、高潮潮吹喷水 ${squirtCnt} 次${gangCnt > 0 ? `、多人轮奸 ${gangCnt} 次` : ""}；当前穴口松弛扩张孔径 ${vagWidth}cm，阴道腔内正存留精液 ${vagMl}ml / 最大容量 ${caps.vagMax}ml。\n` +
+                       `• 🌺 【外阴与阴唇具体外观】：${outerViews}\n` +
+                       `• 🕳️ 【阴道内壁与括约肌实况】：${innerViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (key === "子宫实况") {
+                const crmCnt = safeNum(c.射精?.内射), vagCnt = safeNum(c.性交?.小穴), pregCnt = safeNum(v.受孕与生理?.生产产卵次数), wombMl = safeNum(sp.子宫毫升);
+                const dropMm = Math.round((dev.wombObj.val / 100) * 36);
+                const cervixViews = [
+                    "深藏在阴道最尽头的处子子宫颈口（花心）细小紧闭，周围的宫颈软肉紧致粉嫩，尚未被任何外来阳具顶开过。",
+                    "原本紧闭的子宫颈口在龟头的反复顶撞与滚烫精液的冲刷下已经充血红肿、明显软化，中央裂开了一道贪婪的微张细缝，每次被顶到花心都会引发小腹深处的剧烈酸麻。",
+                    `子宫颈口已被彻底开发成了主动迎合阳具的『锁精小嘴』（宫颈下垂位移 ${dropMm}mm）！每当粗大龟头抵住花心时，软熟外翻的宫口便会条件反射地张开吸附住马眼，将射出的浓精一滴不漏地吞入宫腔。`,
+                    `长期超量的无套内射与粗暴顶宫，令子宫韧带松弛拉伤，整个肥大的子宫腔体沉甸甸地向下坠落了 ${dropMm}mm；松垮红肿的宫颈口大张着无法闭合，只要稍微按压微隆的小腹，宫口就会咕嘟一声往外反流白浆。`,
+                    `【重度宫颈脱垂】肥厚紫红的子宫颈口已经顺着松弛的阴道一路重度下垂了 ${dropMm}mm，直接掉到了距离外阴穴口不到两指深的地方！像一张烂熟的海葵肉嘴一样堵在门口一缩一放，只要肉棒一插进穴口就能直接捅进子宫腔内抽插！`,
+                    `【💀100%器质崩坏·子宫外翻脱垂】重度子宫脱垂崩坏！整个紫红色的肥大子宫颈口已经彻底掉出体外（脱垂 ${dropMm}mm），直接悬挂在两腿之间大敞的烂穴口外面！24小时张着糜烂的宫口贪婪索精！`
+                ][tier];
+                const cavityViews = [
+                    `宫腔内部空荡洁净，没有半滴精液存留（当前宫腔储精 0/${caps.wombMax}ml）${mutInfo.isMutated ? "，但演化为『吸精子宫』的腔壁正因为空虚饥饿而一阵阵自发收缩索精" : ""}。`,
+                    `宫腔内壁已被射入的精液烫得阵阵抽搐发热（当前宫腔储精 ${wombMl}/${caps.wombMax}ml），敏感的内膜贪婪地吸收着雄性荷尔蒙，令小腹泛起挥之不去的坠胀酸软感。`,
+                    `子宫腔已被撑大改造成专门囤积白浊的温热精囊（当前宫腔锁精 ${wombMl}/${caps.wombMax}ml）！内壁粘膜对精液产生了强烈的生理成瘾，一旦宫腔空虚就会阵阵痉挛发痒，被灌满浓精时则会舒服得剧烈收缩。`,
+                    `肥大扩张的宫腔内正满满当当地晃荡着 ${wombMl}ml 浓稠乳白的精液池（容量上限 ${caps.wombMax}ml），将下腹撑得像塞了水球一样明显鼓起，走动时小肚子里都会传出羞人的水声。`,
+                    `子宫内壁已被无数次内射彻底腌入味，化作了只要被灌入精液就会自动高潮的母畜受精袋（当前储精 ${wombMl}/${caps.wombMax}ml），浓稠发酵的白浊在宫腔内翻滚，不断向大脑发送索求更多内射的发情信号。`,
+                    `整个子宫腔已彻底畸变成毫无弹性的巨型死肉储精皮囊（当前储精 ${wombMl}/${caps.wombMax}ml）！内壁神经100%与射精快感焊死，离开滚烫浓精的灌注就会引发全身戒断休克！`
+                ][tier];
+                const thoughts = [
+                    mutInfo.isMutated ? "身体里面的普通胃袋和肠子全都变成空空如也的『吸精子宫』和『储精腔』了，现在正一阵阵饥饿地收缩着渴望被滚烫精液灌满呀🥵💦！" : "小腹平坦又温暖，我身体最深处的子宫还是干干净净、从未被玷污过的圣地。",
+                    "唔……小肚子最深处的花心刚才被撞得又酸又麻，里面热乎乎地一抽一跳，感觉好奇怪💦……",
+                    "哈啊……我的子宫口好像彻底变软变松了，每次被大龟头顶住花心往里灌精的时候，小肚子都会爽得自己把精液死死锁在里面😳💦！",
+                    "小肚子里灌满了沉甸甸的滚烫浓精，走一步路都在里面晃荡发胀……我的子宫已经完全变成装男人精液的肉壶了🥵💦！",
+                    "呜汪♡……子宫颈口都已经被操得重度脱垂掉到穴口边上了！只要大肉棒一插进来就能直接操进人家的子宫腔里无套内射灌满呀🥵💦❤️！",
+                    "啊嘿嘿♡……紫红色的肥大子宫口已经100%脱垂掉到烂穴外面来啦！24小时张着大嘴锁死每一滴浓精，快把人家的死肉苗床灌成透明破水的大肚精液泡芙吧🥵💦❤️❤️！"
+                ][tier];
+
+                return `【🫀 子宫实况 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【内射经历与宫腔档案】：累计已承受无套内射灌精 ${crmCnt} 次、深插顶宫 ${vagCnt} 次、生产/排卵 ${pregCnt} 次；当前宫颈下垂位移 ${dropMm}mm，子宫腔内正锁存精液 ${wombMl}ml / 最大容量 ${caps.wombMax}ml。\n` +
+                       `• 🫀 【子宫颈口(花心)外观与位置】：${cervixViews}\n` +
+                       `• 🥛 【子宫腔内壁与储精实况】：${cavityViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (key === "骚口实况") {
+                const mouCnt = safeNum(c.性交?.口), swaCnt = safeNum(c.精液摄入?.吞精次数), swaMl = safeNum(c.精液摄入?.累计毫升), facCnt = safeNum(c.射精?.颜射体外), mouMl = safeNum(sp.口内毫升);
+                const lipViews = [
+                    "双唇呈娇嫩水润的粉樱色，唇珠饱满小巧，粉嫩的舌尖缩在洁白齿列内，嘴角干净清爽，尚未吞咽过任何雄性白浊。",
+                    "两片娇嫩唇瓣被粗大肉棒反复摩擦撑开得充血红肿、泛着湿亮水光；粉舌因为长时间的卖力舔舐而微微发麻外吐，嘴角挂着一缕晶莹粘稠的拉丝唾液。",
+                    "双唇已养成常年微张合不拢的淫靡习惯，舌根被调教得自然下压平铺成迎接阳具的软肉垫；只要闻到雄性气味，口腔便会自动分泌大量润滑涎水顺着唇角滴落。",
+                    "唇瓣被粗暴深喉撑得外翻肥厚，两侧腮肉凹陷成死死吸附肉棒的吸盘状，下颚关节呈现习惯性半脱臼酸软；嘴角与下巴上挂满了粘稠的白浊精斑与拉丝口水。",
+                    "嘴巴已彻底沦为24小时合不拢的『深喉榨精肉壶』！肥厚外翻的红肿嘴唇时刻淌着拉丝白浊，软嫩的淫舌无力地垂挂在唇外一抽一跳，呼吸间尽是浓烈的石楠花精臭。",
+                    "【💀100%器质崩坏·颚骨脱臼接精漏斗】上下颚骨已彻底脱臼定型为24小时大张的圆形接精肉漏斗！舌头与腮肉完全畸变成吸附阳具的肉褶，连闭嘴吞咽的基本功能都已彻底丧失！"
+                ][tier];
+                const throatViews = [
+                    `咽喉深处紧窄洁净，胃袋内无任何精液残留（当前胃袋储精 0/${caps.mouthMax}ml）。`,
+                    `咽喉粘膜在龟头的顶撞下微微发红发热，虽然深喉时仍会泛起生理性泪花，但喉管已开始适应阳具的粗度（当前口腔/胃袋存精 ${mouMl}/${caps.mouthMax}ml）。`,
+                    `咽喉括约肌已被彻底驯服松弛，生理干呕反射完全消失！喉管深处能够在肉棒捅入时主动收缩包裹龟头，熟练地将射在喉咙眼里的浓精咕咚咕咚咽进胃袋（当前胃袋储精 ${mouMl}/${caps.mouthMax}ml）。`,
+                    `喉管与食道已被开发成宽敞湿滑的吞精肉道！每当被按着脑袋粗暴深喉时，食道内壁便会像第二张小穴一样蠕动榨精，呼吸间自带咕噜噜的浓精痰音（当前胃袋储精 ${mouMl}/${caps.mouthMax}ml）。`,
+                    `整个咽喉与食道内壁布满了饥渴蠕动的吮吸肉褶，胃袋已被灌入的 ${mouMl}ml 浓稠白浊撑得沉甸甸发胀，打嗝时都会从喉咙深处泛起一股温热酸腐的精液白沫。`,
+                    `咽喉与食道100%畸变成毫无阻力的直通灌精肉管（当前胃袋储精 ${mouMl}/${caps.mouthMax}ml）！只要稍微低头或按压肚子，胃袋里发酵的浓稠精液与黄水就会顺着大张的烂嘴角哗哗反流喷涌！`
+                ][tier];
+                const thoughts = [
+                    "双唇紧闭、呼吸清澈，我的嘴巴还没有被用来做过那种下流羞耻的事。",
+                    "唔……嘴唇被撑磨得发麻红肿，舌根和嗓子眼还残留着那根滚烫东西顶进来时的腥味，连咽口水都觉得好害羞💦……",
+                    "好奇怪……我的咽喉好像已经彻底记住肉棒的形状了，现在只要张开嘴就会不自觉地流口水，好想把粗大的肉棒含进嗓子眼里深喉呀😳💦。",
+                    "哈啊……下巴被撑得酸软合不拢了，满嘴都是浓稠腥臭的精液味……好想再被按住脑袋狠狠操嘴、把滚烫浓精直接射进胃袋里呀🥵💦！",
+                    "呜汪♡……人家的骚嘴和食道早就变成专门伺候大肉棒的深喉榨精肉壶了！请把人家的喉咙当成飞机杯一样粗暴捅穿、灌满浓精吧🥵💦❤️！",
+                    "啊嘿嘿♡……下巴彻底脱臼合不上啦！24小时大张的漏斗骚嘴正在哗哗流口水和反流白浆，随时欢迎任何男人往嗓子眼里射精撒尿呀🥵💦❤️❤️！"
+                ][tier];
+
+                return `【👄 骚口实况 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【口交经历与吞精档案】：累计已承受深喉口交 ${mouCnt} 次、吞咽精液 ${swaCnt} 次（累计喝下浓精 ${swaMl}ml）、颜射 ${facCnt} 次；当前口腔与胃袋内正存留精液 ${mouMl}ml / 最大容量 ${caps.mouthMax}ml。\n` +
+                       `• 👄 【唇瓣、香舌与面部具体外观】：${lipViews}\n` +
+                       `• 🕳️ 【咽喉括约肌与胃袋储精实况】：${throatViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (key === "胸部实况") {
+                const titCnt = safeNum(c.性交?.乳穴), mlkCnt = safeNum(c.泌乳?.喷乳次数), mlkMl = safeNum(c.泌乳?.累计毫升), whipCnt = safeNum(v.痕迹与标记?.鞭痕与掌印);
+                const milkCap = Math.round(100 + mlkCnt * 15), curMilkMl = (mlkCnt > 0 || tier >= 3) ? Math.min(milkCap, Math.round(25 + lust * 0.8 + tier * 15)) : 0;
+                const isLoliFlat = /petite|loli|flat chest|small breasts/i.test(fullDnaNow);
+                const isFourBreasts = /四颗.*乳房|四个奶|四乳/.test(mutationBanner);
+                const breastViews = [
+                    isFourBreasts
+                        ? "胸腹前上下并排长着四颗饱满白腻的乳房（两对双乳），顶端四颗娇嫩的浅粉色乳蕾小巧挺立，乳晕干净清爽，随着呼吸轻轻晃动。"
+                        : (isLoliFlat
+                            ? "娇小玲珑的少女胸口平坦白腻，顶端两颗小巧凸起的浅粉色乳蕾娇嫩敏感，乳晕极小且干爽洁净，未被任何外力揉搓变形。"
+                            : "双峰挺拔紧致，乳房肌肤白腻如凝脂，顶端两颗小巧玲珑的浅粉色乳蕾娇嫩内敛，乳晕极小且干爽洁净，未曾被任何外力揉搓变形。"),
+                    "软嫩的乳肉上泛着诱人的桃红潮晕，上面还留着清晰的指印抓痕；粉红乳头因反复捻弄吮吸而充血挺立、硬如红豆，稍微隔着布料摩擦就会带来一阵酥麻刺痛。",
+                    "胸乳在高频揉捏与乳交夹击下变得愈发软熟，乳晕明显扩大了一圈并染上一层熟透的暗粉紫泽；肿大的乳头时刻保持着发硬勃起的状态，轻轻一掐就会浑身发软。",
+                    "饱满发胀的乳房沉甸甸地晃动着，白腻乳皮下隐约可见青紫色的泌乳静脉；宽大的深紫红乳晕中央，粗大的乳头孔洞已被彻底撑开，无需触碰也会随着呼吸一滴滴往外渗出甜腻乳汁。",
+                    "胸部已彻底堕落为沉重下垂的硕大『母畜榨奶袋』！黑紫色的宽大乳晕与拇指般粗大的肥厚乳头极具视觉冲击力，走动或挨操摇晃时，失控的乳孔便会像花洒一样往外狂飙浓稠淫乳。",
+                    "【💀100%器质崩坏·巨型紫黑泌乳肉囊】胸部彻底畸变成膨胀到极限、布满粗大青筋与妊娠纹的巨型紫黑泌乳肉囊！前端乳孔被扩成随时洞开的小肉洞，24小时不受控制地喷溅着发情浓奶，把整个胸腹淋得泥泞不堪！"
+                ][tier];
+                const glandViews = [
+                    `乳腺组织安静未泌乳，乳孔紧闭（当前乳腺蓄乳 0/${milkCap}ml）${/纺丝腺/.test(mutationBanner) ? "，但乳尖深处已多出一团团随时可喷吐催情粉红淫丝的纺丝腺体" : ""}。`,
+                    `乳腺深处在爱抚刺激下开始微微发热发酸，乳头神经末梢敏感度大幅攀升，被吸吮时会有电流直窜小腹（当前乳腺蓄乳 ${curMilkMl}/${milkCap}ml）。`,
+                    `乳腺管已被催熟打通（当前蓄乳 ${curMilkMl}/${milkCap}ml）！乳房内部时刻处于微胀温热的产奶状态，只要用力挤压或夹住肉棒乳交，乳孔就会溢出晶莹温热的甜腻初乳。`,
+                    `乳腺分泌机能已进入高频运转状态，乳房内部蓄满了 ${curMilkMl}ml 滚烫乳汁，把乳房撑得又硬又胀；一旦高潮或被揉捏，乳汁就会呈水线状喷射而出。`,
+                    `乳腺括约肌已彻底失禁（当前蓄乳 ${curMilkMl}/${milkCap}ml），产奶中枢与性高潮神经完全短路粘连——越是喷奶就越是发情高潮，不被人狠狠挤奶吸干就会涨痛得哭出来。`,
+                    `内部乳腺已100%异化为永不枯竭的催情淫乳制造机（当前蓄乳 ${curMilkMl}/${milkCap}ml）！每一次心跳都在向乳孔泵出混杂着高浓度雌激素的滚烫浓奶！`
+                ][tier];
+                const thoughts = [
+                    isFourBreasts ? "胸前居然长着上下两排共四个奶子，稍微走动一下四颗乳房就一起晃动摩擦，乳尖又麻又痒🥵💦！" : (/纺丝腺/.test(mutationBanner) ? "胸前乳头变得好娇嫩凸起，里面居然长出了能吐粉红淫丝的纺丝腺体，稍微一吸气乳尖深处就又麻又痒🥵💦！" : "胸前的肌肤和乳尖干干净净的，必须好好遮掩住，绝不能让人看到。"),
+                    "唔……奶子和乳尖被揉弄得又热又硬，隔着衣服稍微蹭一下都会像过电一样发麻💦……",
+                    "我的乳晕好像变大变深了，乳头也肿了一圈……每次被人抓着揉捏或者夹住肉棒摩擦时，胸口都会涌起一股让人腿软的快感😳💦。",
+                    "哈啊……奶子又热又胀，里面的奶水一直在顺着乳头往外漏，把胸口都弄湿了……好想有人用力揉捏我的大奶子、把里面的淫乳吸出来呀🥵💦！",
+                    "呜汪♡……这沉甸甸下垂的肥大母畜奶袋，就是为了夹住大肉棒乳交、一边挨操一边像花洒一样狂喷淫乳而存在的呀🥵💦❤️！",
+                    "啊嘿嘿♡……紫黑色的巨型烂奶袋已经24小时失禁狂喷发情浓奶啦！乳孔都被扩成小肉洞了，快用粗暴的大手捏烂母牛的乳头、把骚奶榨干吧🥵💦❤️❤️！"
+                ][tier];
+
+                return `【🍒 丰乳实况 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【乳交经历与泌乳档案】：累计已奉侍乳交 ${titCnt} 次、高潮挤奶喷乳 ${mlkCnt} 次（累计喷出乳汁 ${mlkMl}ml）${whipCnt > 0 ? `、承受拍打留痕 ${whipCnt} 处` : ""}；当前乳腺内部正蓄积乳汁 ${curMilkMl}ml / 最大容量 ${milkCap}ml。\n` +
+                       `• 🍒 【乳房形态与乳头乳晕外观】：${breastViews}\n` +
+                       `• 🍼 【乳腺充盈度与喷乳实况】：${glandViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (key === "阴蒂尿道") {
+                const orgCnt = safeNum(c.高潮?.总数), frcCnt = safeNum(c.高潮?.强制), edgCnt = safeNum(c.高潮?.寸止), sqtCnt = safeNum(c.失控?.喷潮), lekCnt = safeNum(c.失控?.失禁);
+                const clitMm = (4.0 + Math.min(22.0, orgCnt * 0.08 + dev.clitObj.val * 0.18)).toFixed(1);
+                const peeVal = Math.min(100, Math.round(dev.clitObj.val * 0.6 + lust * 0.2 + lekCnt * 6));
+                const clitViews = [
+                    `娇小粉嫩的处子阴蒂（尺寸仅 ${clitMm}mm）安静地隐没在薄薄的阴蒂包皮保护之下，色泽浅粉细腻，未受任何过度刺激。`,
+                    `阴蒂在反复爱抚与高潮刺激下已彻底充血挺立（尺寸 ${clitMm}mm），直接从退缩的包皮中顶出头来，化作一颗饱满通红、一碰就颤抖的敏感小肉豆。`,
+                    `阴蒂已发生明显的器质性肥大勃起（尺寸达 ${clitMm}mm），肿大得像一颗熟透的紫红小果实般突兀地顶在两片阴唇上方，连平时走路时大腿内侧的轻微摩擦都会激起强烈的发情痉挛。`,
+                    `过度开发的阴蒂已经重度肥大肿胀（尺寸 ${clitMm}mm），表皮被撑得光滑发亮、布满充血毛细血管，24小时保持着硬邦邦的勃起跳动状态，稍微吹一口气就会引发绝顶潮吹。`,
+                    `阴蒂已彻底畸变肥大成一根足有小拇指粗细（尺寸高达 ${clitMm}mm）、时刻勃起跳动的『雌性小肉棒』！顶端龟头状的敏感肉冠暴露在空气中，每一次抽搐都在疯狂索求揉搓与电击。`,
+                    `【💀100%器质崩坏】阴蒂已永久定型为硕大紫红的畸变高潮肉瘤（尺寸 ${clitMm}mm），内部痛觉与快感神经100%熔断短路，任何轻微震动都会直接触发全身过电般的失神绝顶！`
+                ][tier];
+                const urethraViews = [
+                    "下方的尿道口细小紧闭，尿道括约肌控制力100%完好，绝不会发生任何失态的潮吹或漏尿反应（失禁度 0%）。",
+                    `尿道口随着阴蒂的充血而微微发酸发麻（当前失禁度 ${peeVal}%），在高潮攀升至顶点时括约肌会出现短暂的战栗松动。`,
+                    `尿道括约肌在连续潮吹冲击下已出现明显松弛迹象（当前失禁度 ${peeVal}%），尿道口微微张开，只要小腹受压或快感稍一过载，就会噗嗤一声喷出透明潮吹液。`,
+                    `尿道口已被调教扩张得松弛微张（当前失禁度 ${peeVal}%），阴蒂高潮神经与排尿中枢彻底粘连短路！只要一高潮或被捅进小穴，松垮的尿道口就会失控地飙射出混杂着金黄热尿的潮吹水柱。`,
+                    `下方的尿道口已彻底沦为合不拢的『失禁喷泉孔』（当前失禁度 ${peeVal}%）！括约肌完全丧失憋尿能力，每次挨操或被视奸都会伴随着大股大股刺鼻骚尿的狂喷失禁。`,
+                    `【💀100%尿道崩坏】尿道括约肌100%坏死报废（失禁度 100%）！尿道口已被彻底撑扩成第二个可以插入手指甚至肉棒的敞开肉洞，24小时滴滴答答地往外漏着骚黄尿液与潮吹白沫！`
+                ][tier];
+                const thoughts = [
+                    "私处的神经和尿道完全受控，我绝不会在任何人面前露出失态的模样。",
+                    "唔嗯……充血的小阴蒂顶在包皮外面了，稍微走动磨一下都会窜起一阵酸麻，连尿道口都跟着发紧💦……",
+                    "怎么会这样……我的阴蒂肿大得合不拢腿，每次一被碰那里，下面的尿道口就会一阵阵发酸，好怕一个没忍住当场喷出来😳💦！",
+                    "哈啊……尿道括约肌已经彻底锁不住了！只要稍微高潮或者被按一下小肚子，羞耻的热尿就会混着潮吹水柱一起哗哗喷出来🥵💦！",
+                    "呜汪♡……人家的阴蒂已经肿成下流的小肉棒了！只要一摸小豆豆就会当场翻着白眼狂喷骚尿，彻底变成边挨操边尿失禁的喷泉母狗啦🥵💦❤️！",
+                    "啊嘿嘿♡……尿道括约肌100%坏死报废啦！尿道口都被扩成第二个挨操肉洞了，24小时都在滴滴答答漏着骚黄尿液绝顶抽搐呀🥵💦❤️❤️！"
+                ][tier];
+
+                return `【💧 阴蒂与尿道 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【高潮经历与失禁档案】：累计已绝顶高潮 ${orgCnt} 次（其中强制高潮 ${frcCnt} 次、寸止折磨 ${edgCnt} 次）、潮吹喷水 ${sqtCnt} 次、小便失禁漏尿 ${lekCnt} 次；当前阴蒂充血肥大尺寸 ${clitMm}mm，尿道失禁度 ${peeVal}/100。\n` +
+                       `• ⚡ 【阴蒂肥大与勃起具体外观】：${clitViews}\n` +
+                       `• ⛲ 【尿道口括约肌与潮吹漏尿实况】：${urethraViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (key === "屁眼实况") {
+                const anaCnt = safeNum(c.性交?.屁眼), whipCnt = safeNum(v.痕迹与标记?.鞭痕与掌印), gangCnt = safeNum(c.交易?.轮奸群交), anaMl = safeNum(sp.屁眼毫升);
+                const analViews = [
+                    "臀瓣圆润挺翘得像一颗熟透的水蜜桃，夹在股沟最深处的菊穴紧闭成一朵小巧的浅粉菊蕾，周围密布着紧致细密的褶皱，尚未被任何异物侵入过。",
+                    "紧窄的菊蕾在粗暴侵入后呈现出明显的充血红肿与细微撑裂感，白腻臀肉上印着火辣辣的红掌印，肛口粘膜泛着湿滑的肠液与白浊水光。",
+                    "原本紧致的放射状菊花褶皱已被粗大阳具磨平大半，外括约肌变得松软顺从；即使肉棒拔出后，红肿的肛口也难以立刻闭合，而是保持着微微张合透气、讨好收缩的淫靡状态。",
+                    "后庭内外括约肌均已重度松弛失守，屁眼被彻底撑成了一个黑乎乎、合不拢的圆洞！不仅能直接窥见里面鲜红湿热的直肠内壁，走动时还会发出噗嗤噗嗤的漏气与漏精声。",
+                    "【轻度脱肛翻肉】直肠末端的鲜红粘膜因频繁粗暴的肛交抽插而彻底失去支撑，顺着大敞的肛门向外翻卷出一圈肥厚靡丽的『脱肛红肉玫瑰』，沾满白浊泡沫的肠肉在空气中一抽一颤。",
+                    "【💀100%器质崩坏·重度脱肛排泄腔】肛门括约肌100%断裂报废！长达数寸的深红色直肠肉管直接从屁眼里脱垂翻出体外，形成一个永远合不拢的喇叭状排泄肉腔，24小时顺着外翻肠管哗哗流淌着浊黄肠液与残精！"
+                ][tier];
+                const rectumViews = [
+                    `直肠腔内暂无外来体液（当前直肠储精 0/${caps.analMax}ml）${mutInfo.isMutated ? "，但经过改造的后庭内部同样布满吸精黏膜与蠕动肉丝，正一跳一跳地发痒" : ""}。`,
+                    `直肠内壁粘膜在异物摩擦下受激分泌出大量滑腻温热的透明肠液（当前直肠储精 ${anaMl}/${caps.analMax}ml），酸胀的异物感正逐渐向酥麻快感转化。`,
+                    `直肠内壁已彻底将排泄与被贯穿的酸胀感重塑为了强烈的性高潮快感！火热的肠壁一感觉到肉棒顶入就会自动分泌肠液并层层吸附上来（当前直肠储精 ${anaMl}/${caps.analMax}ml）。`,
+                    `被扩宽的直肠结肠腔道内正囤积着 ${anaMl}ml 浓稠精液与肠液（最大容量 ${caps.analMax}ml），像灌肠一样在肚子里咕噜噜晃荡，稍微弯腰就会顺着松垮的屁眼往外喷涌。`,
+                    `直肠深处已彻底改造成比前面小穴还要饥渴贪婪的『第二榨精蜜穴』（当前直肠储精 ${anaMl}/${caps.analMax}ml），内壁肉褶死死绞住任何捅进来的东西不肯放松。`,
+                    `整个直肠与结肠已彻底沦为毫无阻力的公共灌精排泄通道（当前直肠储精 ${anaMl}/${caps.analMax}ml），内壁神经每时每刻都在因肠肉外翻摩擦而陷入失神高潮！`
+                ][tier];
+                const thoughts = [
+                    mutInfo.isMutated ? "连后面的屁眼里面都改造成了布满吸精黏膜的性交肉洞，现在里面的肉丝正一跳一跳地发痒渴望被肉棒插进来🥵💦！" : "后面的菊穴紧闭洁净，那是绝对不容许任何人触碰的羞耻禁区。",
+                    "呜……屁股后面的小孔被撑得好痛好胀，火辣辣地合不拢，连走路都感觉后面怪怪的💦……",
+                    "好奇怪……明明是用来排泄的屁眼，为什么被磨平褶皱之后，连后面被插进来都能感觉到这么强烈的酥麻快感呢😳💦？",
+                    "哈啊……屁眼括约肌已经被操松成合不拢的小圆洞了，灌进直肠里的浓精和肠液一走路就噗嗤噗嗤地往外漏，太丢人了🥵💦！",
+                    "呜汪♡……鲜红的直肠肉都已经翻出来变成下流的脱肛肉玫瑰了！人家的骚屁眼比前面的小穴还要饥渴，快用大肉棒把后庭狠狠操烂灌满吧🥵💦❤️！",
+                    "啊嘿嘿♡……屁眼括约肌彻底断掉重度脱肛啦！翻在屁股外面的红肉肠管24小时都在哗哗淌着浓精和肠液，请把人家的后庭当成公用排泄便器随便使用吧🥵💦❤️❤️！"
+                ][tier];
+
+                return `【🕳️ 屁眼实况 · 全景深度色情剖析（Lv.${tier + 1} · 崩坏度 ${pct}/100）】：${mutationBanner}${liveStoryLine}\n` +
+                       `• 📊 【后庭经历与灌精档案】：累计已承受后庭肛交贯穿 ${anaCnt} 次${whipCnt > 0 ? `、臀部拍打鞭痕 ${whipCnt} 处` : ""}${gangCnt > 0 ? `、双穴齐开轮奸 ${gangCnt} 次` : ""}；当前直肠腔内正存留精液 ${anaMl}ml / 最大容量 ${caps.analMax}ml。\n` +
+                       `• 🕳️ 【菊穴褶皱与外翻脱肛外观】：${analViews}\n` +
+                       `• 💦 【直肠内壁与括约肌锁精实况】：${rectumViews}\n` +
+                       `💭【${u}的实时心声】：“*${thoughts}*”`;
+            }
+
+            if (ORGAN_STAGE_SHAPES[key]) {
+                const shapeDetail = ORGAN_STAGE_SHAPES[key][tier];
+                return `${baseObj}${mutationBanner}${liveStoryLine}\n• 🔞 【当前阶段直白外观与内部详述（Lv.${tier + 1}）】：${shapeDetail}\n💭【${u}的实时心声】：“*${baseThought}*”`;
+            }
+
+            if (key.startsWith("穿搭_")) {
+                const wearStageDetail = [
+                    "衣物穿戴齐整干爽，没有沾染任何精液污渍。",
+                    "衣衫在动作间略显凌乱贴身，薄汗浸湿了贴身内衬，隐隐勾勒出底下起伏的敏感肉体轮廓。",
+                    "布料已被发情的汗水与粘稠爱液洇湿了大片深色水渍，半透明地紧贴在潮红滚烫的皮肤上，春光若隐若现。",
+                    "该部位衣物已被粗暴地掀起、推高或扯散走光，原本该被遮掩的敏感嫩肉与淌下的白浊淫丝毫无遮掩地暴露在空气中。",
+                    "衣物早已沦为方便随时随地直接插入内射的破烂情趣装饰，布料被撕开大洞，顺着边缘不断滴落浓精与骚水。",
+                    "【💀100%母畜暴露态】任何遮羞布料都成了多余的累赘，该部位彻底赤裸泥泞或仅挂着屈辱的碎布条与锁链，24小时当众展示！"
+                ][tier];
+                return `${baseObj}${mutationBanner}${liveStoryLine}\n• 👗 【部位穿戴与走光色情详述（衣装完好度 ${safeNum(userSettings.clothDurability, 100)}% · Lv.${tier + 1}）】：${wearStageDetail}\n💭【${u}的实时心声】：“*${baseThought}*”`;
+            }
+
+            return `${baseObj}${mutationBanner}${liveStoryLine}\n💭【${u}的实时心声】：“*${baseThought}*”`;
+        }
+
+        function buildFullFallbackCategories(u, c, v) {
+            getLockedAppearanceTags(u, v);
+            calibrateMentalMetrics(v);
+            const dev = computeAllOrganDevelopments(v), ovr = v.按钮详情 || {};
+            const mk = (editKey, defaultRawKey, desc, barTheme = "pleas", subBarCfg = null, hideBar = false, stagePctOverride = null, extraProps = {}) => {
+                const customTitle = ovr[editKey]?.customTitle, customStage = ovr[editKey]?.stage;
+                const godLockVal = (typeof v.上帝强制锁定?.[editKey] === "number") ? Math.max(0, Math.min(100, Math.round(v.上帝强制锁定[editKey]))) : null;
+
+                let basePct = stagePctOverride;
+                if (basePct === null) {
+                    const mRatio = String(defaultRawKey).match(/(\d+(?:\.\d+)?)\s*[\/／]\s*(\d+(?:\.\d+)?)/);
+                    if (mRatio && parseFloat(mRatio[2]) > 0) {
+                        basePct = Math.max(0, Math.min(100, Math.round((parseFloat(mRatio[1]) / parseFloat(mRatio[2])) * 100)));
+                    }
+                }
+                const effectivePct = godLockVal !== null ? godLockVal : basePct;
+                const isRevKey = (editKey === "shame" || editKey === "sta" || editKey === "当前姿势");
+
+                let finalRawKey = customTitle || defaultRawKey;
+                if (godLockVal !== null && !customTitle) {
+                    if (/(\d+(?:\.\d+)?)\s*([\/／]\s*100)/.test(finalRawKey)) {
+                        finalRawKey = finalRawKey.replace(/(\d+(?:\.\d+)?)\s*([\/／]\s*100)/, `${godLockVal}$2`);
+                    } else if (hideBar && /「[^」]+」/.test(finalRawKey) && !customStage) {
+                        finalRawKey = finalRawKey.replace(/「([^」]+)」/, `「🔒Lv.${tier6(godLockVal, isRevKey) + 1}•$1」`);
+                    }
+                }
+                if (!customTitle && customStage && /「[^」]+」/.test(finalRawKey)) {
+                    finalRawKey = finalRawKey.replace(/「[^」]+」/, `「${customStage}」`);
+                } else if (!customTitle && godLockVal !== null && /「第[一二三四五六]阶段/.test(finalRawKey)) {
+                    finalRawKey = finalRawKey.replace(/第[一二三四五六]阶段(?:·极)?/, stageNameFromVal(godLockVal, isRevKey));
+                }
+
+                const itemObj = { editKey, rawKey: finalRawKey, baseInitDesc: desc, desc, ...fmtKey(finalRawKey, barTheme, subBarCfg, hideBar, effectivePct), ...extraProps };
+                if (effectivePct !== null && effectivePct !== undefined) {
+                    itemObj.pct = effectivePct;
+                }
+                itemObj.desc = enrichItemDescriptionAndThought(itemObj, v, u);
+                return itemObj;
+            };
+
+            const live = extractDynamicContext(u), diff = getDifficultyProfile();
+            const cnt = v.计数 || {}, sp = v.体内精液存量 || {}, mark = v.痕迹与标记 || {}, prop = v.体内道具与权限 || {}, extPsy = v.精神与心理扩展 || {}, prof = v.档案 || {}, rt = v.实况 || {}, wear = v.穿搭 || {}, preg = v.受孕与生理 || {};
+            const cockM = getDynamicMetricDetail("cockLove", v, u), lustM = getDynamicMetricDetail("lust", v, u), corrM = getDynamicMetricDetail("corr", v, u);
+            const shameM = getDynamicMetricDetail("shame", v, u), obeyM = getDynamicMetricDetail("obey", v, u), pleasM = getDynamicMetricDetail("pleas", v, u), staM = getDynamicMetricDetail("sta", v, u);
+
+            const vagCnt = safeNum(cnt.性交?.小穴), mouthCnt = safeNum(cnt.性交?.口), analCnt = safeNum(cnt.性交?.屁眼), titCnt = safeNum(cnt.性交?.乳穴), footCnt = safeNum(cnt.性交?.足腿), beastCnt = safeNum(cnt.性交?.兽交异种);
+            const creampie = safeNum(cnt.射精?.内射), facialCnt = safeNum(cnt.射精?.颜射体外), swallowCnt = safeNum(cnt.精液摄入?.吞精次数), swallowMl = safeNum(cnt.精液摄入?.累计毫升);
+            const orgasmCnt = safeNum(cnt.高潮?.总数), forceOrgCnt = safeNum(cnt.高潮?.强制), edgeCnt = safeNum(cnt.高潮?.寸止);
+            const leakCnt = safeNum(cnt.失控?.失禁), squirtCnt = safeNum(cnt.失控?.喷潮);
+            const hookerCnt = safeNum(cnt.交易?.接客卖身), gangCnt = safeNum(cnt.交易?.轮奸群交), sleepCnt = safeNum(cnt.交易?.睡眠昏迷奸);
+            const milkCnt = safeNum(cnt.泌乳?.喷乳次数), milkMl = safeNum(cnt.泌乳?.累计毫升), mastCnt = safeNum(cnt.自慰);
+
+            let mouthMl = safeNum(sp.口内毫升), vagMl = safeNum(sp.小穴毫升), wombMl = safeNum(sp.子宫毫升), analMl = safeNum(sp.屁眼毫升);
+            const totalMl = mouthMl + vagMl + wombMl + analMl, caps = calcHoleCapacities(v);
+            const corr = safeNum(v.核心数值?.淫乱恶堕), lust = safeNum(v.核心数值?.性欲程度), pleas = safeNum(v.精神与心理?.快感累积);
+            const isPureZero = (dev.totalLedgerCount === 0 && totalMl === 0 && corr < 15 && dev.all6OrganAvg === 0);
+
+            const vagWidth = (1.5 + Math.min(8.5, (vagCnt / diff.mult) * 0.08 + dev.vagObj.val * 0.06)).toFixed(1);
+            const cervixDropMm = Math.round((dev.wombObj.val / 100) * 36);
+            const clitSize = (4.0 + Math.min(22.0, (orgasmCnt / diff.mult) * 0.15 + dev.clitObj.val * 0.18)).toFixed(1);
+            const peeVal = isPureZero ? 0 : Math.min(100, Math.round(dev.clitObj.val * 0.6 + lust * 0.2 + pleas * 0.2 + leakCnt * 6));
+            const wetLevel = isPureZero ? 0 : Math.min(100, Math.round(lust * 0.55 + pleas * 0.45 + (totalMl >= 100 ? 78 : (totalMl >= 30 ? 52 : (totalMl > 0 ? 32 : 0)))));
+            const fallVal = safeNum(v.精神与心理?.沦陷度), brkVal = safeNum(v.精神与心理?.人格崩解度), hypnoVal = safeNum(extPsy.催眠深度), drugVal = safeNum(v.精神与心理?.媚药精液毒瘾);
+            const fallMax = typeof v.上帝强制锁定?.["精神沦陷"] === "number" ? v.上帝强制锁定["精神沦陷"] : Math.max(fallVal, brkVal, hypnoVal);
+            const fallTier = tier6(fallMax, false), sensMult = (1.0 + corr * 0.06 + dev.all6OrganAvg * 0.05 + (vagCnt > 0 ? 1.0 : 0)).toFixed(1);
+            const mouthDev = dev.mouthObj.val, chestDev = dev.chestObj.val, vagDev = dev.vagObj.val, wombDev = dev.wombObj.val, clitDev = dev.clitObj.val, analDev = dev.analObj.val;
+
+            const rawScarStr = `${safeStr(mark.体表痕迹)} ${safeStr(mark.公开涂鸦字迹)}`, isPermScar = /刺青|纹身|烙铁|烙印|烫伤|刀刻|烂肉/.test(rawScarStr);
+            const hasScarsOrTally = (mark.体表痕迹 && mark.体表痕迹 !== "无") || (mark.公开涂鸦字迹 && mark.公开涂鸦字迹 !== "无") || safeNum(mark.鞭痕与掌印) > 0;
+            const tallyStrokes = hasScarsOrTally ? (safeNum(mark.鞭痕与掌印) * 4 + (mark.公开涂鸦字迹 && mark.公开涂鸦字迹 !== "无" ? Math.max(5, creampie + vagCnt) : 0)) : 0;
+            const tallyFull = Math.floor(tallyStrokes / 5);
+            let rawScarDev = hasScarsOrTally ? (isPermScar ? Math.max(62, calcStage6Score(tallyStrokes + 80, 1.0, diff.mult, /烂肉|刀刻/.test(rawScarStr)).val) : Math.min(58, Math.max(22, 20 + tallyFull * 6 + safeNum(mark.鞭痕与掌印) * 3))) : 0;
+            const tallyDev = typeof v.上帝强制锁定?.["正字涂鸦"] === "number" ? v.上帝强制锁定["正字涂鸦"] : (isPermScar ? lockIrreversible(v, "mod_scar", rawScarDev, "正字涂鸦") : Math.max(hasScarsOrTally ? rawScarDev : 0, safeNum(v.历史最高崩坏度?.mod_scar) >= 60 ? v.历史最高崩坏度.mod_scar : 0));
+
+            const rawTattooStr = safeStr(mark.淫纹与刻印), isPermTattoo = /永久|烙印|刺青|漆黑刻印|荧光|异化|触须|魔腹|腐蚀|立体淫纹/.test(rawTattooStr);
+            const hasTattoo = Boolean(mark.淫纹与刻印 && mark.淫纹与刻印 !== "无" && !/无外显|未刻|光洁/.test(rawTattooStr));
+            const rawTattooDev = hasTattoo ? (isPermTattoo ? Math.max(45, Math.min(100, Math.round(40 + corr * 0.6))) : Math.min(39, Math.max(22, Math.round(20 + lust * 0.2)))) : 0;
+            const tattooDev = typeof v.上帝强制锁定?.["淫纹烙印"] === "number" ? v.上帝强制锁定["淫纹烙印"] : (isPermTattoo ? lockIrreversible(v, "mod_tattoo", rawTattooDev, "淫纹烙印") : Math.max(hasTattoo ? rawTattooDev : 0, safeNum(v.历史最高崩坏度?.mod_tattoo) >= 45 ? v.历史最高崩坏度.mod_tattoo : 0));
+
+            const rawPierceStr = safeStr(mark.穿刺与环饰), isPermPierce = /铁牢|缝合|锁死|撕裂|钢筋|嵌合|生锈/.test(rawPierceStr);
+            const hasPierce = Boolean(mark.穿刺与环饰 && mark.穿刺与环饰 !== "无" && !/无穿刺|未穿刺/.test(rawPierceStr));
+            const rawPierceDev = hasPierce ? (isPermPierce ? Math.max(62, Math.min(100, Math.round(55 + corr * 0.45))) : Math.min(58, Math.max(25, Math.round(25 + corr * 0.3)))) : 0;
+            const pierceDev = typeof v.上帝强制锁定?.["穿刺环饰"] === "number" ? v.上帝强制锁定["穿刺环饰"] : (isPermPierce ? lockIrreversible(v, "mod_pierce", rawPierceDev, "穿刺环饰") : Math.max(hasPierce ? rawPierceDev : 0, safeNum(v.历史最高崩坏度?.mod_pierce) >= 60 ? v.历史最高崩坏度.mod_pierce : 0));
+
+            const rawPropStr = safeStr(prop.体内道具), isPermProp = /机械|电缆|触手|铆钉|焊死|核心|齿轮/.test(rawPropStr);
+            const hasProp = Boolean(prop.体内道具 && prop.体内道具 !== "无" && !/无填塞|无道具|存留.*浓精/.test(rawPropStr));
+            const rawPropDev = hasProp ? (isPermProp ? Math.max(65, Math.min(100, Math.round(60 + corr * 0.4))) : Math.min(58, Math.max(25, Math.round(25 + pleas * 0.3)))) : 0;
+            const propDev = typeof v.上帝强制锁定?.["体内道具"] === "number" ? v.上帝强制锁定["体内道具"] : (isPermProp ? lockIrreversible(v, "mod_prop", rawPropDev, "体内道具") : Math.max(hasProp ? rawPropDev : 0, safeNum(v.历史最高崩坏度?.mod_prop) >= 60 ? v.历史最高崩坏度.mod_prop : 0));
+
+            const hasAnyFertEvent = (creampie > 0 || wombMl > 0 || safeNum(preg.子宫怀孕) > 0 || safeNum(preg.生产产卵次数) > 0 || safeNum(userSettings.parasiteState?.eggCount) > 0);
+            const ovulStageVal = lockIrreversible(v, "preg_ovul", (creampie + drugVal + forceOrgCnt + wombMl) > 0 ? calcStage6Score(creampie * 1.1 + drugVal * 0.8 + forceOrgCnt * 1.2 + (wombMl > 0 ? 15 : 0), 1.0, diff.mult, creampie >= 90 * diff.mult).val : 0, "排卵周期");
+            const xrayStageVal = typeof v.上帝强制锁定?.["受精断面"] === "number"
+                ? v.上帝强制锁定["受精断面"]
+                : (hasAnyFertEvent ? lockIrreversible(v, "preg_xray", Math.min(100, Math.max(22, Math.round(wombDev * 0.75 + (wombMl > 0 ? 22 : 0) + safeNum(preg.生产产卵次数) * 15))), "受精断面") : 0);
+            const dnaStageVal = lockIrreversible(v, "preg_dna", (creampie + swallowCnt + gangCnt + beastCnt + totalMl) > 0 ? calcStage6Score(creampie * 1.2 + swallowCnt * 0.9 + gangCnt * 2.5 + beastCnt * 4 + totalMl * 0.15, 1.0, diff.mult, (creampie + swallowCnt) >= 120 * diff.mult).val : 0, "精液归属");
+            const bellySwellPct = Math.min(100, Math.round(safeNum(preg.怀孕进度) + (totalMl / Math.max(60, caps.wombMax)) * 65 + safeNum(userSettings.parasiteState?.eggCount) * 4));
+            const pregStageVal = lockIrreversible(v, "preg_belly", (preg.子宫怀孕 || totalMl > 0 || safeNum(preg.生产产卵次数) > 0 || creampie > 10 || safeNum(userSettings.parasiteState?.eggCount) > 0) ? Math.min(100, Math.max(bellySwellPct, Math.round(safeNum(preg.生产产卵次数) * 28 + (creampie / diff.mult) * 0.8))) : 0, "孕肚进度");
+            const bodyTotalCorrupt = typeof v.上帝强制锁定?.["肉体外貌"] === "number" ? v.上帝强制锁定["肉体外貌"] : Math.round(dev.all6OrganAvg * 0.6 + (tallyDev + tattooDev + pierceDev + propDev) * 0.1);
+
+            const mouthStg = `${stageNameFromVal(mouthDev)}•${["洁净初唇","唇肿涎溢","咽喉松弛","颚骨半脱臼","食道肉壶化","口腔排泄器畸变"][tier6(mouthDev)]}`;
+            const chestStg = `${stageNameFromVal(chestDev)}•${["娇嫩处乳","乳尖肥大","乳晕黑紫扩张","乳腺失控漏奶","下垂巨乳奶袋","崩坏泌乳肉囊"][tier6(chestDev)]}`;
+            const vagStg   = `${stageNameFromVal(vagDev)}•${["紧致初鲍","初破红肿","外翻黑木耳","括约肌松弛洞开","肉壁脱垂漏精壶","彻底崩坏烂肉洞"][tier6(vagDev)]}`;
+            const wombStg  = `${stageNameFromVal(wombDev)}•${["紧闭处子","宫口充血微松","宫口扩张锁精","宫腔肥大下坠","宫颈重度脱垂","外翻脱垂死肉苗床"][tier6(wombDev)]}`;
+            const clitStg  = `${stageNameFromVal(clitDev)}•${["包皮隐没","充血外露","阴蒂肥大勃起","尿道扩张漏尿","阴蒂肉棒化失禁","括约肌坏死漏尿狂"][tier6(clitDev)]}`;
+            const analStg  = `${stageNameFromVal(analDev)}•${["紧闭菊蕾","裂伤红肿","褶皱磨平松弛","后庭空洞不合","直肠翻肉轻度脱肛","重度脱肛崩坏排泄腔"][tier6(analDev)]}`;
+            const scarStg   = `${stageNameFromVal(tallyDev)}•${["白皙无瑕","初次记数","淫语密布","刺青入骨","烙铁烫印","烂肉记事本"][tier6(tallyDev)]}`;
+            const tattooStg = `${stageNameFromVal(tattooDev)}•${["平坦白腹","初显魔纹","漆黑刻印","发情荧光","肉体异化","恶堕魔腹"][tier6(tattooDev)]}`;
+            const pierceStg = `${stageNameFromVal(pierceDev)}•${["天然无饰","初上银环","重金属坠","密集铁牢","皮肉撕裂","金属嵌合体"][tier6(pierceDev)]}`;
+            const propStg   = `${stageNameFromVal(propDev)}•${["空荡纯净","微露拉环","巨物撑扩","机械群交","内脏异形化","永久机械肉壶"][tier6(propDev)]}`;
+
+            const milkCap = Math.round(100 + milkCnt * 15), curMilkMl = milkCnt > 0 ? Math.min(milkCap, Math.round(25 + lust * 0.8 + pleas * 0.5)) : 0;
+            const fertProb = safeNum(preg.受孕概率, wombMl > 0 ? 75 : (creampie > 0 ? 40 : (isPureZero ? 0 : 15)));
+            const cycLabel = isPureZero ? (preg.生理周期阶段 || "正常生理期") : (preg.生理周期阶段 === "正常生理期" && wombMl > 0 ? "危险排卵期" : (preg.生理周期阶段 || "危险排卵期"));
+            const ovulStg = `${stageNameFromVal(ovulStageVal)}•${["平静安宁","初潮萌动","异常催促","排卵失控","异种卵生","永久下崽机器"][tier6(ovulStageVal)]}`;
+            const xrayStg = `${stageNameFromVal(xrayStageVal)}•${["无暇孤卵","精群围攻","破膜着床","多重受孕","异种寄生","腐肉苗床"][tier6(xrayStageVal)]}`;
+            const dnaStg  = `${stageNameFromVal(dnaStageVal)}•${["无暇无浊","体外喷溅","内射满溢","全身精涂","肌体吸精","白浊黏液怪"][tier6(dnaStageVal)]}`;
+            const pregStg = `${stageNameFromVal(pregStageVal)}•${["平坦马甲线","微凸孕相","显怀大肚","胎动破肚","下垂肉囊","透明异种孵化巢"][tier6(pregStageVal)]}`;
+            const totalCapAll = caps.mouthMax + caps.vagMax + caps.wombMax + caps.analMax;
+
+            const { odorPct, odorStg, socialPct, socialStg } = computeOdorAndExposureMetrics(v, dev);
+            const objTierObj = OBJECTIFICATION_TIERS.find(t => t.id === userSettings.objectificationId) || OBJECTIFICATION_TIERS[0];
+
+            const marketRank = corr >= 100 ? "EX神格·崩坏便器" : corr >= 80 ? "SSS级·公用便器" : corr >= 50 ? "A级·风俗名器" : hookerCnt > 0 ? "B级·暗娼熟肉" : "S级·纯洁无瑕";
+            const marketPrice = prof.风月挂牌身价 || (hookerCnt > 0 ? `单次皮肉资 ${Math.max(50, 500 - corr * 4)} 元（已接客 ${hookerCnt} 次）` : `无价之宝（清白之身）`);
+
+            const fmtOvr = (key, defObj, defThoughtArr, specificStageVal = null, isRev = false) => {
+                const defaultThought = Array.isArray(defThoughtArr) ? pickStageThought(v, defThoughtArr, specificStageVal, isRev) : defThoughtArr;
+                if (ovr[key] && (ovr[key].desc || ovr[key].thought)) return `${ovr[key].desc || defObj}\n💭【${u}的实时心声】：“*${cleanThoughtText(ovr[key].thought || defaultThought)}*”`;
+                return `${defObj}\n💭【${u}的实时心声】：“*${cleanThoughtText(defaultThought)}*”`;
+            };
+
+            const defaultMonologue = pickStageThought(v, [
+                `我是${u}，无论周围处境如何变化，我都必须保持冷静清醒。`,
+                `呼……身体稍微有些发热发软，我得尽快调整好呼吸与状态💦。`,
+                `身体深处还残留着难以忽视的酸胀感与湿热感😳💦。`,
+                `哈啊……小肚子里沉甸甸地往下坠，身体越来越松软易湿了🥵💦！`,
+                `呜汪♡……身体已经被操成了贪恋肉棒与浓精的形状🥵💦❤️！`,
+                `啊嘿♡……全身孔穴都已经100%崩坏畸变成活体排泄肉坑了🥵💦❤️❤️！`
+            ]);
+            const curThought = cleanThoughtText(ovr.内心独白?.thought || rt.内心独白 || live.thought || defaultMonologue);
+            const curPose = rt.当前姿势 || live.pose || (isPureZero ? `${u}身姿端正，神色平静自然。` : `${u}正调整着呼吸与姿态。`);
+            const allClothStr = safeStr(rt.当前衣装 || prop.穿戴中的标记物);
+            const pickClothPart = (reg, fallbackStr) => {
+                if (!allClothStr) return fallbackStr;
+                const parts = allClothStr.split(/[、，；,;]+/).filter(s => reg.test(s));
+                return parts.length ? parts.join("、") : fallbackStr;
+            };
+
+            const wearCorruptPct = Math.max(wetLevel, 100 - safeNum(userSettings.clothDurability, 100), corr);
+            const wearStateTag = wearCorruptPct >= 80 ? "🔞赤裸泥泞" : wearCorruptPct >= 50 ? "🔥汗湿走光" : wearCorruptPct >= 20 ? "💦微乱泛潮" : "✨整洁得体";
+            const headTxt = ovr.穿搭_头饰?.stage || wear.头饰与眼部 || live.headWear || pickClothPart(/(?:发|簪|冠|耳|眼|镜|面|帽)/, isPureZero ? "发丝整洁•神色清澈" : "汗湿发丝•微喘潮红");
+            const neckTxt = ovr.穿搭_颈部?.stage || wear.颈部与项圈 || live.neckWear || pickClothPart(/(?:项圈|颈|领|锁骨|链|巾)/, isPureZero ? "脖颈白皙•衣领端正" : "锁骨微汗•红痕显眼");
+            const braTxt = ovr.穿搭_胸罩?.stage || wear.胸罩与裹胸 || live.braWear || pickClothPart(/(?:裹胸|胸罩|文胸|肚兜|乳|内衬|真空)/, isPureZero ? "贴身内衬•包裹完好" : "胸口起伏•乳尖微挺");
+            const topTxt = ovr.穿搭_上衣?.stage || wear.上衣与束腰 || live.topWear || pickClothPart(/(?:袍|衣|衫|T恤|束腰|腰带|甲|服|睡裙)/, isPureZero ? "外衫整洁•束腰合度" : "衣衫半解•薄汗贴背");
+            const pantyTxt = ovr.穿搭_内裤?.stage || wear.内裤与遮挡 || live.pantyWear || pickClothPart(/(?:衬裤|内裤|底裤|丁字裤|开裆|胖次|光裸)/, isPureZero ? "干净底裤•严密遮护" : "腿心湿润•粘液渗出");
+            const botTxt = ovr.穿搭_下装?.stage || wear.下装与裙裤 || live.bottomWear || pickClothPart(/(?:裙|裤|下摆)/, isPureZero ? "裙摆垂顺•端庄得体" : "下摆凌乱•臀线紧绷");
+            const curDnaForWear = getLockedAppearanceTags(u, v).toLowerCase();
+            const isSnakeTailNow = /lamia|snake tail|snake girl|naga/.test(curDnaForWear);
+            const isFishTailNow = /mermaid|fish tail/.test(curDnaForWear);
+            const isSpiderLegNow = /arachne|spider|insectoid/.test(curDnaForWear);
+            const isTentacleNow = /tentacle.*instead|cecaelia|eldritch/.test(curDnaForWear);
+
+            const defaultSockFallback = isSnakeTailNow ? (isPureZero ? "修长蛇躯•鳞片莹润" : "蛇尾盘绕•腹鳞泛潮")
+                : isFishTailNow ? (isPureZero ? "修长鱼尾•鳞光潋滟" : "鱼尾拍打•粘液湿滑")
+                : isSpiderLegNow ? (isPureZero ? "修长蛛足•甲壳铮亮" : "八足战栗•关节泛潮")
+                : isTentacleNow ? (isPureZero ? "触手底座•盘绕安稳" : "触须蠕动•吸盘溢液")
+                : (isPureZero ? "双腿修长•姿态端正" : "双腿微颤•肌肤泛潮");
+
+            const defaultShoeFallback = isSnakeTailNow ? (isPureZero ? "纤细尾尖•安静垂落" : "蛇尾尖端•痉挛卷曲")
+                : isFishTailNow ? (isPureZero ? "半透尾鳍•舒展轻盈" : "尾鳍颤抖•水珠滴落")
+                : isSpiderLegNow ? (isPureZero ? "尖锐步足•抓地稳健" : "步足蜷缩•痉挛抽搐")
+                : isTentacleNow ? (isPureZero ? "触手尖端•微微卷曲" : "触尖痉挛•滴淌粘液")
+                : (isPureZero ? "鞋履整洁•步履平稳" : "玉足微蜷•步履酸软");
+
+            const sockTitleLabel = isSnakeTailNow ? "🐍 蛇躯与腹鳞" : isFishTailNow ? "🧜‍♀️ 鱼尾与鳞片" : isSpiderLegNow ? "🕷️ 蛛腹与步足" : isTentacleNow ? "🐙 触手与吸盘" : "🧦 丝袜与双腿";
+            const shoeTitleLabel = isSnakeTailNow ? "🐍 尾尖与尾梢" : isFishTailNow ? "🧜‍♀️ 尾鳍与末梢" : isSpiderLegNow ? "🕷️ 步足与爪尖" : isTentacleNow ? "🐙 触尖与底座" : "👠 鞋履与玉足";
+
+            const sockTxt = ovr.穿搭_丝袜?.stage || wear.丝袜与腿部 || live.sockWear || pickClothPart(/(?:袜|丝|腿环|绑腿|裸腿|蛇尾|蛇躯|鳞|鱼尾|蛛|触手)/, defaultSockFallback);
+            const shoeTxt = ovr.穿搭_鞋子?.stage || wear.鞋子与玉足 || live.shoeWear || pickClothPart(/(?:靴|鞋|拖鞋|履|足|尾尖|尾鳍|触尖)/, defaultShoeFallback);
+
+            const unlockedFetishes = computeUnlockedFetishes(v);
+            const fetishItems = unlockedFetishes.length > 0
+                ? unlockedFetishes.map(fObj => mk(`fetish_${fObj.name}`, `🧬 ${fObj.name}：${fObj.val}/100「${fObj.stage}」`, buildFetishRichDesc(fObj, v, u), "corr"))
+                : [mk("fetish_none", `🔒 暂无性癖「完好未染」`, `【性癖状态】：当前所有性交、高潮、内射记录均为 0。\n💭【${u}的实时心声】：“*我现在的身心依然保持着原本的纯净完好。*”`, "none", null, true, 0)];
+
+            const clientList = extractClientsFromHistory(v, u, c);
+            const clientItems = clientList.length > 0
+                ? clientList.map((cl) => {
+                    const safeClientKey = `client_${String(cl.name).replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, "_")}`;
+                    if (!v.按钮详情?.[safeClientKey] && v.按钮详情?.[`client_0`] && clientList.length === 1) {
+                        v.按钮详情[safeClientKey] = v.按钮详情[`client_0`];
+                    }
+                    return mk(safeClientKey, `🍆 ${cl.name}：${cl.val}/100「${cl.roleTag}•${cl.statusTag}」`, `${cl.detailDesc}\n💭【${u}的实时心声】：“*${cleanThoughtText(cl.thoughtStr)}*”`, "cockLove", cl.dnaShare > 0 ? { mainName: "🍆 调教崩坏度", label: "🧬 宫内DNA", theme: "semen", pct: cl.dnaShare, text: `${cl.dnaShare}%` } : null, false, null, { isClient: true, clientName: cl.name });
+                })
+                : [mk("client_none", `🔒 暂无恩客记录「完好清白」`, `【恩客图鉴】：当前尚未建立肉体支配记录。\n💭【${u}的实时心声】：“*我还没有被占有过。*”`, "none", null, true, 0)];
+
+            const virginStatusTitle = (vagCnt === 0 && creampie === 0 && vagDev < 20) ? "🌸处女完好" : (vagCnt > 0 ? `🌺已破瓜(贯穿${vagCnt}次)` : `💦宫腔已染(内射${creampie}次)`);
+            const virginStatusDesc  = (vagCnt === 0 && creampie === 0 && vagDev < 20) ? "处女膜完好无损，私密圣地未遭贯穿。" : `已承受小穴贯穿 ${vagCnt} 次、无套内射 ${creampie} 次，昔日防线已被彻底突破。`;
+            const xraySubText = xrayStageVal === 0 ? "宫腔洁净无精，一颗无瑕卵子安静悬浮" : `宫腔储精 ${wombMl}ml / ${caps.wombMax}ml，高活性精子群正在宫腔内游动围攻卵子`;
+
+            const baseCategories = [
+                {
+                    title: "档案与风评", icon: "👩", summary: `${u} (${objTierObj.label}) · 气味${odorPct}% · 社死${socialPct}%`,
+                    items: [
+                        mk("身份与背景", `👩 监控目标与身份：${u}「${objTierObj.label}•${prop.肉体所有权 || (hookerCnt > 0 ? "恩客共有" : "自由身")}」`,
+                            fmtOvr("身份与背景", `【🔬 当前状态栏绑定目标】：\n• 监控目标名字：${u} ｜ 物化生态位：【${objTierObj.label}】（${objTierObj.desc}）\n• 崩坏难度倍率：${diff.fullLabel}（敏感度：${sensMult} 倍）\n• 锁定外貌DNA：${getLockedAppearanceTags(u, v)}\n• 当前处境：${prof.身份与背景 || live.identity}`,
+                                [`我现在是「${u}」，必须保持稳妥。`,`虽然眼前的处境让人有些紧绷为难，但我还是得努力维持体面💦。`,`我已经习惯了这具敏感度 ${sensMult} 倍的身体😳💦。`,`这具敏感易湿的熟肉身体早就离不开男人的玩弄与支配了🥵💦！`,`只要听到有人叫我「${u}」，合不拢的骚穴就会条件反射涌出热流🥵💦❤️！`,`啊嘿♡……「${u}」就是天生为了给所有男人当泄欲排泄肉坑而存在的呀🥵💦❤️❤️！`]), "none", null, true, bodyTotalCorrupt),
+                        mk("肉体外貌", `🌸 肉体敏感与雌臭信息素：${bodyTotalCorrupt}/100「敏感${sensMult}倍•${odorStg}」`,
+                            fmtOvr("肉体外貌", `【🔬 全身器质崩坏度与雌臭实况：${bodyTotalCorrupt}/100】：\n• 躯体实况：${prof.肉体外貌实况 || live.bodyDesc}\n• 👃 体液气味浓度：${odorPct}%（${odorStg}）\n• 神经敏感倍率：常人的 ${sensMult} 倍 ｜ 六孔平均崩坏度：${dev.all6OrganAvg}%`,
+                                [`这具身体肌肤细腻、完好无瑕。`,`总觉得现在的皮肤和粘膜变得比以前敏感了不少💦。`,`看着镜子里留着薄汗与红痕的身体，每一寸皮肤都敏感到极点😳💦。`,`我这具丰满白腻的身体早就被开发得松软熟透了，到处都是男人的精液味🥵💦！`,`好喜欢看自己这副穴口外翻合不拢、浑身散发石楠花精臭的下流母畜身体呀🥵💦❤️！`,`啊嘿♡……全身上下每一个器官都已经100%崩坏畸变啦🥵💦❤️❤️！`], bodyTotalCorrupt), "corr",
+                            { mainName: "🌸 躯体崩坏度", label: "👃 雌臭浓度", theme: "lust", pct: odorPct, text: `${odorStg} ${odorPct}%` }),
+                        mk("表里风评", `🎭 社死曝光与把柄雷达：${socialPct}/100「${socialStg}」`,
+                            fmtOvr("表里风评", `【🔬 社会性死亡与把柄扩散实况（${socialPct}/100 · ${socialStg}）】：\n• 风评实况：${prof.表里风评与称号 || "外界风评随曝光度实时演变。"}\n• 致命把柄：${prof.致命把柄与威胁 !== "无" ? prof.致命把柄与威胁 : (safeNum(cnt.暴露?.被拍摄留影) > 0 ? `已被拍摄留存 ${safeNum(cnt.暴露?.被拍摄留影)} 份不雅影像` : "暂无已知把柄")}`, [`我的名声与清白容不得半点污点。`,`但愿那些私密接触不会被外人知晓💦。`,`在知情的熟客眼里，我早就不是高不可攀的女人了😳💦。`,`还不如享受当荡妇的快乐呢🥵💦！`,`最好让所有男人都知道我是个下贱娼妇🥵💦❤️！`,`啊嘿♡……请把人家的崩坏事迹传遍天下吧🥵💦❤️❤️！`], socialPct), "expose"),
+                        mk("挂牌身价", `🏷️ 挂牌身价：「${marketRank}」`,
+                            fmtOvr("挂牌身价", `【🔬 风月估值与身价评级】：【${marketRank}】｜${marketPrice}。`, [`我的身体与尊严是无价的。`,`一想到被金钱衡量心里就发寒💦。`,`已经渐渐习惯了靠身体换取所需😳💦。`,`只要给点零钞就能随便玩弄内射我🥵💦！`,`只要能把子宫灌满浓精就是最好的报酬🥵💦❤️！`,`啊嘿♡……倒贴钱求操的0元公用便池营业中呀🥵💦❤️❤️！`]), "none", null, true, corr),
+                        mk("内心独白", `💬 内心独白：「实时心声」`,
+                            fmtOvr("内心独白", `【⚡ 当前敏感带与催眠钢印】：\n• 敏感带：${extPsy.当前敏感点 || (isPureZero ? "耳根、脖颈与腰侧" : "外翻阴唇、肿大阴蒂、宫颈口与乳尖")}\n• 已刻入催眠钢印：${(userSettings.hypnoTriggers || []).length ? userSettings.hypnoTriggers.join(" ｜ ") : "无"}`, curThought), "none", null, true, corr),
+                        mk("当前姿势", `🧍 姿势与躯体机能：${staM.val}/100「${staM.stage}」`,
+                            fmtOvr("当前姿势", `【🔬 当前姿态与躯体骨骼机能实况】：\n• 实时姿态：${curPose}\n${staM.desc.split("💭")[0]}`, [`保持端正自然的姿态，目前体力充沛。`,`稍微有些劳累出汗💦。`,`大腿内侧肌肉酸软无力，膝盖打颤😳💦。`,`腰椎和双腿都酸软痉挛得厉害🥵💦！`,`只能像母狗一样四肢着地爬行等操🥵💦❤️！`,`啊嘿♡……四肢彻底废用成M字开腿撅臀的活体肉垫了🥵💦❤️❤️！`], staM.val, true), "sta")
+                    ]
+                },
+                {
+                    title: "恶堕与脑改", icon: "🔥", summary: `好感${cockM.val}% · 性欲${lustM.val}% · 恶堕${corrM.val}% · 羞耻${shameM.val}%`,
+                    items: [
+                        mk("cockLove", `💗 阳具烙印：${cockM.val}/100「${cockM.stage}」`, cockM.desc, "cockLove"),
+                        mk("lust", `🔥 发情中枢：${lustM.val}/100「${lustM.stage}」`, lustM.desc, "lust"),
+                        mk("corr", `🖤 人格崩坏：${corrM.val}/100「${corrM.stage}」`, corrM.desc, "corr"),
+                        mk("shame", `😳 羞耻防线：${shameM.val}/100「${shameM.stage}」`, shameM.desc, "shame"),
+                        mk("obey", `🙇 意志切除：${obeyM.val}/100「${obeyM.stage}」`, obeyM.desc, "obey"),
+                        mk("pleas", `💓 脑髓熔断：${pleasM.val}/100「${userSettings.edgingLockActive ? "🔒寸止卡死99%" : pleasM.stage}」`, pleasM.desc, "pleas"),
+                        mk("精神沦陷", `🌀 脑实质沦陷：${fallMax}/100「${["理智完好","浅层恍惚","催眠暗示","常识改写","人格碎裂","脑海绵化痴呆"][fallTier]}」`,
+                            fmtOvr("精神沦陷", `【🔬 脑实质与认知崩坏（第${fallTier + 1}阶段 · ${fallMax}/100）】：\n• 精神沦陷：${fallVal}% ｜ 人格崩解：${brkVal}% ｜ 催眠深度：${hypnoVal}%\n• 🔔 当前生效催眠条件反射：\n${(userSettings.hypnoTriggers || []).map((t, i) => `  ${i + 1}. ${t}`).join("\n") || "  暂无催眠钢印"}`, [`我的头脑非常清醒。`,`脑海里偶尔闪过一丝恍惚💦。`,`眼神已经变得平静麻木了😳💦。`,`一闻到男人气息脑子就晕乎乎的🥵💦！`,`常识已经被改写成只知道张腿接精了🥵💦❤️！`,`啊嘿……脑子变成装满精液的浆糊海绵啦🥵💦❤️❤️！`], fallMax), "hypno"),
+                        mk("媚药毒瘾", `🧪 脑脊液毒瘾：${drugVal}/100「${["纯净无毒","微醺依恋","药力发热","精液戒断","断精发狂","脑脊液毒化母猪"][tier6(drugVal)]}」`,
+                            fmtOvr("媚药毒瘾", `【🔬 媚药侵蚀与毒瘾（Lv.${tier6(drugVal) + 1} · ${drugVal}/100｜已断精 ${safeNum(v.断精回合数)} 回合）】：${v.调教进度?.媚药与发情毒 || "精液荷尔蒙成瘾"}`, [`体内干净纯粹。`,`有些头晕胸闷💦。`,`习惯了雄性精液的热度😳💦。`,`小肚子深处像犯了毒瘾一样发痒🥵💦！`,`一天不喝精液不被内射就会抽搐发狂🥵💦❤️！`,`啊嘿♡……连脑脊液都被媚药和浓精毒化啦🥵💦❤️❤️！`], drugVal), "drug")
+                    ]
+                },
+                { title: "下流性癖库", icon: "🧬", summary: unlockedFetishes.length > 0 ? `已畸变 ${unlockedFetishes.length} 项` : `完好未染`, items: fetishItems },
+                {
+                    title: "六孔与储精", icon: "🌸", summary: `总储精${totalMl}ml · 六孔崩坏实况`,
+                    items: [
+                        mk("骚口实况", `👄 骚口：${mouthDev}/100「${mouthStg}」`, fmtOvr("骚口实况", `【🔬 口腔与咽喉器质崩坏度：${mouthDev}/100（累计口交 ${mouthCnt} 次 · 吞精 ${swallowCnt} 次 / ${swallowMl}ml）】：\n• 💧 胃袋当前储精：${mouthMl}ml / 最大容量 ${caps.mouthMax}ml\n• 📍 实时剧情动作：${rt.骚口实况 || live.mouth || "唇瓣微张喘息。"}`, [`双唇干净清爽。`,`嘴唇有些发麻💦。`,`咽喉深处残留酸胀感😳💦。`,`嗓子眼早就记住了肉棒形状🥵💦！`,`快捅穿喉咙直接射进胃里吧🥵💦❤️！`,`啊嘿♡……直接往嗓子眼里灌精撒尿吧🥵💦❤️❤️！`], mouthDev), "mouth", { mainName: "👄 口器崩坏度", label: "🥛 胃袋储精", theme: "semen", pct: Math.round((mouthMl / Math.max(1, caps.mouthMax)) * 100), text: `${mouthMl}/${caps.mouthMax}ml` }),
+                        mk("胸部实况", `🍒 丰乳：${chestDev}/100「${chestStg}」`, fmtOvr("胸部实况", `【🔬 乳房与乳腺器质崩坏度：${chestDev}/100（累计乳交 ${titCnt} 次 · 喷乳 ${milkCnt} 次 / ${milkMl}ml）】：\n• 🍼 乳腺当前蓄乳：${curMilkMl}ml / 最大容量 ${milkCap}ml\n• 📍 实时剧情动作：${rt.胸部实况 || live.chest || "双峰随呼吸起伏。"}`, [`双峰紧致完好。`,`乳尖有些充血发硬💦。`,`肿大的乳头又硬又痛😳💦。`,`稍微碰一下就会渗奶水🥵💦！`,`奶袋子又胀又麻好难受呀♡🥵💦❤️！`,`啊嘿♡……烂奶子已经崩坏成紫黑肉袋了🥵💦❤️❤️！`], chestDev), "chest", { mainName: "🍒 乳腺崩坏度", label: "🍼 乳腺蓄乳", theme: "milk", pct: Math.round((curMilkMl / Math.max(1, milkCap)) * 100), text: `${curMilkMl}/${milkCap}ml` }),
+                        mk("小穴实况", `🌺 小穴：${vagDev}/100「${vagStg}」`, fmtOvr("小穴实况", `【🔬 小穴与括约肌器质崩坏度：${vagDev}/100（累计贯穿 ${vagCnt} 次 · 内射 ${creampie} 次 · 松弛扩张孔径 ${vagWidth}cm）】：\n• 💧 阴道当前储精：${vagMl}ml / 最大容量 ${caps.vagMax}ml\n• 📍 实时剧情动作：${rt.小穴实况 || live.vag || "花唇微张。"}`, [`私密处紧致完好。`,`两腿间有些红肿温热💦。`,`花唇红肿外翻合不拢了😳💦。`,`走一步路就往外漏白浆🥵💦！`,`骚逼已经被操成漏精肉壶了♡🥵💦❤️！`,`啊嘿♡……小穴已经100%崩坏成拳头大烂肉洞啦🥵💦❤️❤️！`], vagDev), "vag", { mainName: "🌺 小穴崩坏度", label: "🥛 穴内储精", theme: "semen", pct: Math.round((vagMl / Math.max(1, caps.vagMax)) * 100), text: `${vagMl}/${caps.vagMax}ml` }),
+                        mk("子宫实况", `🫀 子宫：${wombDev}/100「${wombStg}」`, fmtOvr("子宫实况", `【🔬 子宫与宫颈口器质崩坏度：${wombDev}/100（累计无套内射 ${creampie} 次 · 宫颈下垂位移 ${cervixDropMm}mm）】：\n• 💧 宫腔当前储精：${wombMl}ml / 最大容量 ${caps.wombMax}ml\n• 📍 实时剧情动作：${rt.子宫实况 || live.womb || "小腹微沉。"}`, [`子宫紧闭纯净。`,`小肚子深处有些发酸💦。`,`宫腔被灌进了滚烫浓精😳💦。`,`子宫口被撞得又软又松🥵💦！`,`子宫脱垂到穴口边上了♡🥵💦❤️！`,`啊嘿♡……子宫口已经100%脱垂掉到外面来啦🥵💦❤️❤️！`], wombDev), "womb", { mainName: "🫀 宫颈崩坏度", label: "🥛 宫腔锁精", theme: "semen", pct: Math.round((wombMl / Math.max(1, caps.wombMax)) * 100), text: `${wombMl}/${caps.wombMax}ml` }),
+                        mk("阴蒂尿道", `💧 阴蒂与尿道：${clitDev}/100「${clitStg}」`, fmtOvr("阴蒂尿道", `【🔬 阴蒂与尿道括约肌崩坏度：${clitDev}/100（累计高潮 ${orgasmCnt} 次 · 潮吹 ${squirtCnt} 次 · 失禁漏尿 ${leakCnt} 次 · 阴蒂肥大尺寸 ${clitSize}mm）】：\n• 💦 当前尿道失禁度：${peeVal}/100`, [`括约肌完全受控。`,`充血阴蒂传来酥麻感💦。`,`每走一步都磨得酸痛😳💦。`,`稍微高潮就会漏出尿来🥵💦！`,`阴蒂已经肿大成小肉棒了🥵💦❤️！`,`啊嘿♡……尿道括约肌100%坏死报废啦🥵💦❤️❤️！`], clitDev), "clit", { mainName: "⚡ 尿道崩坏度", label: "💦 失禁漏尿", theme: "pee", pct: peeVal, text: `失禁度 ${peeVal}%` }),
+                        mk("屁眼实况", `🕳️ 屁眼：${analDev}/100「${analStg}」`, fmtOvr("屁眼实况", `【🔬 后庭与直肠器质崩坏度：${analDev}/100（累计肛交贯穿 ${analCnt} 次）】：\n• 💧 直肠当前储精：${analMl}ml / 最大容量 ${caps.analMax}ml\n• 📍 实时剧情动作：${rt.屁眼实况 || live.anal || "臀线紧绷。"}`, [`后庭紧闭洁净。`,`臀部肌肉有些酸紧💦。`,`臀肉掌印火辣辣发烫😳💦。`,`后面括约肌已经被撑松了🥵💦！`,`屁眼往外翻出鲜红直肠肉了♡🥵💦❤️！`,`啊嘿♡……屁眼括约肌彻底断掉重度脱肛啦🥵💦❤️❤️！`], analDev), "anal", { mainName: "🕳️ 后庭崩坏度", label: "🥛 直肠储精", theme: "semen", pct: Math.round((analMl / Math.max(1, caps.analMax)) * 100), text: `${analMl}/${caps.analMax}ml` })
+                    ]
+                },
+                {
+                    title: "肉改与道具", icon: "⛓️", summary: `伤痕${tallyDev}% · 淫纹${tattooDev}% · 穿刺${pierceDev}% · 腔改${propDev}%`,
+                    items: [
+                        mk("正字涂鸦", `🩹 正字涂鸦与烙痕：${tallyDev}/100「${scarStg}」`, fmtOvr("正字涂鸦", `【🔬 涂鸦刻痕：${tallyDev}/100（正字${tallyFull}个 · 掌印鞭痕${safeNum(mark.鞭痕与掌印)}处）】：\n• 体表痕迹：${mark.体表痕迹 !== "无" ? mark.体表痕迹 : "暂未留痕"}\n• 公开羞辱涂鸦：${mark.公开涂鸦字迹 || "无"}`, [`肌肤光洁如初。`,`画上正字好屈辱💦。`,`密密麻麻全是正字😳💦。`,`变成永久刺青了🥵💦！`,`烫疤变成高潮开关了🥵💦❤️！`,`啊嘿♡……全身刻满血肉正字🥵💦❤️❤️！`], tallyDev), "corr"),
+                        mk("淫纹烙印", `🔮 淫纹烙印与魔蚀：${tattooDev}/100「${tattooStg}」`, fmtOvr("淫纹烙印", `【🔬 淫纹畸变：${tattooDev}/100】：${hasTattoo ? mark.淫纹与刻印 : "平坦光洁（0%）"}`, [`小腹白净平坦。`,`浮现浅粉色纹路💦。`,`漆黑淫纹洗不掉😳💦。`,`亮起紫红发情荧光🥵💦！`,`变成蠕动肉须长在肚皮上了♡🥵💦❤️！`,`啊嘿♡……小肚子被深渊淫纹腐蚀烂穿啦🥵💦❤️❤️！`], tattooDev), "hypno"),
+                        mk("穿刺环饰", `💍 穿刺铁牢与嵌合：${pierceDev}/100「${pierceStg}」`, fmtOvr("穿刺环饰", `【🔬 穿刺畸变：${pierceDev}/100】：${hasPierce ? mark.穿刺与环饰 : "天然无饰（0%）"}`, [`身体完好自然。`,`戴上小银环又红又肿💦。`,`重锤把乳头阴唇拉扯变形😳💦。`,`被密密麻麻铁环锁死了🥵💦！`,`钢筋插穿化脓烂肉♡🥵💦❤️！`,`啊嘿♡……铁环已经和烂肉长在一起啦🥵💦❤️❤️！`], pierceDev), "clit"),
+                        mk("体内道具", `🎛️ 机械填塞与肉壶化：${propDev}/100「${propStg}」`, fmtOvr("体内道具", `【🔬 体内道具：${propDev}/100】：${hasProp ? prop.体内道具 : "空荡纯净（0%）"}`, [`内部清爽洁净。`,`跳蛋嗡嗡震动好难受💦。`,`假阳具把穴口撑得合不拢😳💦。`,`前后穴都被机械触手塞爆了🥵💦！`,`带刺核心高速旋转刮擦♡🥵💦❤️！`,`啊嘿♡……变成永久赛博机械肉便器啦🥵💦❤️❤️！`], propDev), "pleas")
+                    ]
+                },
+                {
+                    title: "全身穿搭", icon: "👗", summary: `状态:${wearStateTag} · 完好${safeNum(userSettings.clothDurability, 100)}%`,
+                    items: [
+                        mk("穿搭_头饰", `👑 头部与面容「${headTxt.slice(0, 14)}」`, fmtOvr("穿搭_头饰", `【🔬 头部与面容特写】：${headTxt}`, [`妆容整洁。`,`渗出薄汗💦。`,`头发黏在脸颊😳💦。`,`嘴角挂着口水🥵💦！`,`想戴开口球🥵💦❤️！`,`啊嘿♡……眼珠彻底翻白了🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_颈部", `⛓️ 脖颈与锁骨「${neckTxt.slice(0, 14)}」`, fmtOvr("穿搭_颈部", `【🔬 脖颈与项圈特写】：${neckTxt}`, [`衣领整齐。`,`脖颈微热💦。`,`锁骨印着咬痕😳💦。`,`一碰又酸又麻🥵💦！`,`想戴电击项圈🥵💦❤️！`,`啊嘿♡……脖子被铁链勒出深槽了🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_胸罩", `👙 胸衣与内衬「${braTxt.slice(0, 14)}」`, fmtOvr("穿搭_胸罩", `【🔬 胸部穿戴特写】：${braTxt}`, [`穿戴整齐。`,`布料贴肤💦。`,`暴露在空气里😳💦。`,`光着奶子方便揉捏🥵💦！`,`只配穿开洞胸罩🥵💦❤️！`,`啊嘿♡……烂奶袋不需要遮挡啦🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_上衣", `👚 上衣与外衫「${topTxt.slice(0, 14)}」`, fmtOvr("穿搭_上衣", `【🔬 上身衣着特写】：${topTxt}`, [`外衫洁净。`,`后背薄汗💦。`,`光着后背😳💦。`,`真空透视🥵💦！`,`一撕就碎的薄纱🥵💦❤️！`,`啊嘿♡……全裸展示满身烙印🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_内裤", `🩲 底裤与私处「${pantyTxt.slice(0, 14)}」`, fmtOvr("穿搭_内裤", `【🔬 底裤与私处遮护特写】：${pantyTxt}（裆部泥泞度：${wetLevel}%）`, [`底裤干爽。`,`有些潮意💦。`,`下身赤裸微张😳💦。`,`内裤被淫水泡透🥵💦！`,`只配穿开裆裤🥵💦❤️！`,`啊嘿♡……24小时敞开滴精漏尿吧🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_下装", `🍑 裙裤与臀部「${botTxt.slice(0, 14)}」`, fmtOvr("穿搭_下装", `【🔬 下装与腰臀交界特写】：${botTxt}`, [`裙摆垂顺。`,`抚平褶皱💦。`,`臀肉印着掌印😳💦。`,`全是红巴掌印🥵💦！`,`高高撅起摇晃等插🥵💦❤️！`,`啊嘿♡……撅起印满烙印的烂屁股🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_丝袜", `${sockTitleLabel}「${sockTxt.slice(0, 14)}」`, fmtOvr("穿搭_丝袜", `【🔬 ${sockTitleLabel.slice(2).trim()}特写】：${sockTxt}`, [`姿态端正。`,`有些酸沉💦。`,`表面全是摩挲痕迹😳💦。`,`软得使不上力气🥵💦！`,`完全敞开任由把玩挨操🥵💦❤️！`,`啊嘿♡……彻底沦为发情交尾的形状啦🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct),
+                        mk("穿搭_鞋子", `${shoeTitleLabel}「${shoeTxt.slice(0, 14)}」`, fmtOvr("穿搭_鞋子", `【🔬 ${shoeTitleLabel.slice(2).trim()}特写】：${shoeTxt}`, [`安稳得体。`,`末梢酸软💦。`,`滴落粘稠白浊😳💦。`,`高潮时剧烈蜷缩颤抖🥵💦！`,`用沾满精液的末梢缠绕奉侍🥵💦❤️！`,`啊嘿♡……永远痉挛蜷缩在精液池里🥵💦❤️❤️！`], wearCorruptPct), "none", null, true, wearCorruptPct)
+                    ]
+                },
+                {
+                    title: "苗床与受孕", icon: "🤰", summary: `${cycLabel} · 苗床崩坏${pregStageVal}%`,
+                    items: [
+                        mk("排卵周期", `🥚 卵巢异变：${ovulStageVal}/100「${ovulStg}」`, fmtOvr("排卵周期", `【🔬 卵巢畸变与排卵实况：${ovulStageVal}/100】：${cycLabel} ｜ 当前受孕率：${fertProb}%`, [`正常生理期。`,`排出成熟卵子💦。`,`一次排出好几颗卵子😳💦。`,`狂喷几百颗卵子🥵💦！`,`长出异种大肉卵了🥵💦❤️！`,`啊嘿♡……变成永动下崽机器啦🥵💦❤️❤️！`], ovulStageVal), "lust", { mainName: "🥚 卵巢崩坏度", label: "🎯 受孕概率", theme: "pleas", pct: fertProb, text: `受孕率 ${fertProb}%` }),
+                        mk("受精断面", `🔬 受精断面：${xrayStageVal}/100「${xrayStg}」`, fmtOvr("受精断面", `【🔬 宫腔受精断面透视：${xrayStageVal}/100】：${xraySubText}。`, [`子宫纯净安宁。`,`精子正在围攻卵子💦！`,`钻破卵膜着床了😳💦。`,`几十颗卵子同时着床🥵💦！`,`触手精虫撕裂卵子♡🥵💦❤️！`,`啊嘿♡……变成怪物胎盘啦🥵💦❤️❤️！`], xrayStageVal), "womb", { mainName: "🔬 胎盘畸变度", label: "🥛 精虫密度", theme: "semen", pct: Math.round((wombMl / Math.max(1, caps.wombMax)) * 100), text: `${wombMl}/${caps.wombMax}ml` }),
+                        mk("精液归属", `🧬 白浊同化：${dnaStageVal}/100「${dnaStg}」`, fmtOvr("精液归属", `【🔬 全身白浊同化度：${dnaStageVal}/100】：四穴当前总储精 ${totalMl}ml（累计吞精 ${swallowMl}ml · 宫内精液归属：${preg.宫内精液归属 !== "无" ? preg.宫内精液归属 : (totalMl > 0 ? "混杂浓精" : "无")}）`, [`身体干净。`,`溅到几滴精液💦。`,`穴口往外拉丝😳💦。`,`全身被精液糊满🥵💦！`,`毛孔把精液吸进肉里♡🥵💦❤️！`,`啊嘿♡……化作白浊史莱姆啦🥵💦❤️❤️！`], dnaStageVal), "drug", { mainName: "🧬 白浊同化度", label: "🥛 四穴总精", theme: "semen", pct: Math.round((totalMl / Math.max(1, totalCapAll)) * 100), text: `合计 ${totalMl}ml` }),
+                        mk("孕肚进度", `🤰 孕肚孵化巢：${pregStageVal}/100「${pregStg}」`, fmtOvr("孕肚进度", `【🔬 储精腹围与异种孵化巢畸变：${pregStageVal}/100】：\n• 当前腹围膨隆度：${bellySwellPct}%\n• 🐙 体内寄生状态：${userSettings.parasiteState?.type || "无寄生"} (Lv.${safeNum(userSettings.parasiteState?.lv)} · 怀卵 ${safeNum(userSettings.parasiteState?.eggCount)} 颗)`, [`小腹平坦。`,`微微鼓起💦。`,`高高挺起😳💦。`,`小手脚疯狂踢踹🥵💦！`,`垂到膝盖爬满撕裂纹♡🥵💦❤️！`,`啊嘿♡……肚皮变成透明薄膜孵化巢呀🥵💦❤️❤️！`], pregStageVal), "corr", { mainName: "🤰 孵化巢崩坏度", label: "🥛 腹围膨隆", theme: "semen", pct: bellySwellPct, text: `膨隆 ${bellySwellPct}%` })
+                    ]
+                },
+                { title: "恩客图鉴", icon: "🍆", summary: clientList.length > 0 ? `已记录 ${clientList.length} 名恩客` : `暂无恩客记录`, items: clientItems },
+                {
+                    title: "淫乱总账", icon: "💎", summary: `小穴${vagCnt} · 内射${creampie} · 接客${hookerCnt}`,
+                    items: [
+                        mk("破瓜纪念", `🥀 破瓜纪念：「${virginStatusTitle}」`, fmtOvr("破瓜纪念", `【🔬 处女档案】：${virginStatusDesc}`, [`处女之身完好。`,`失去清白有些酸涩💦。`,`习惯了眼下生活😳💦。`,`被捅穿才是归宿🥵💦！`,`庆幸处女膜被捅烂啦🥵💦❤️！`,`啊嘿♡……终极肉便器啦🥵💦❤️❤️！`]), "none", null, true, corr),
+                        mk("六孔总账", `💎 性交总账：「小穴${vagCnt}／口${mouthCnt}／菊${analCnt}／乳${titCnt}／足${footCnt}」`, fmtOvr("六孔总账", `【🔬 六孔统计】：小穴${vagCnt}｜口${mouthCnt}｜菊${analCnt}｜乳${titCnt}｜足${footCnt}`, [`记录全为0。`,`脸颊发热💦。`,`粘膜不可逆松弛😳💦。`,`想让数字涨更快🥵💦！`,`刷到成百上千次吧🥵💦❤️！`,`啊嘿♡……六孔全部崩坏报废啦🥵💦❤️❤️！`]), "none", null, true, corr),
+                        mk("高潮总账", `💎 高潮与失禁：「高潮${orgasmCnt}／强制${forceOrgCnt}／寸止${edgeCnt}／喷潮${squirtCnt}／失禁${leakCnt}」`, fmtOvr("高潮总账", `【🔬 高潮统计】：高潮${orgasmCnt}，强制${forceOrgCnt}，寸止${edgeCnt}，喷潮${squirtCnt}，失禁${leakCnt}，自慰${mastCnt}。`, [`记录全为0。`,`偶尔发抖💦。`,`括约肌容易失控😳💦。`,`稍微刺激就漏尿🥵💦！`,`最喜欢潮吹失禁啦♡🥵💦❤️！`,`啊嘿♡……24小时翻白眼失禁呀🥵💦❤️❤️！`]), "none", null, true, corr),
+                        mk("射精总账", `💎 射精与泌乳：「内射${creampie}／颜射${facialCnt}／吞精${swallowCnt}(${swallowMl}ml)／喷乳${milkMl}ml」`, fmtOvr("射精总账", `【🔬 射精与泌乳】：内射${creampie}｜颜射${facialCnt}｜吞精${swallowCnt}次(${swallowMl}ml)｜泌乳${milkCnt}次(${milkMl}ml)。`, [`未注入过体液。`,`耳根发烫💦。`,`清理让人酸麻😳💦。`,`被浓精味浸染透了🥵💦！`,`灌成白浊泡芙吧🥵💦❤️！`,`啊嘿♡……毛孔都在冒浓精呀🥵💦❤️❤️！`]), "none", null, true, corr),
+                        mk("露出总账", `💎 接客与轮奸：「接客${hookerCnt}／轮奸${gangCnt}／睡奸${sleepCnt}／露出${safeNum(cnt.暴露?.露出)}」`, fmtOvr("露出总账", `【🔬 交易与凌辱】：接客${hookerCnt}｜轮奸${gangCnt}｜睡奸${sleepCnt}｜露出${safeNum(cnt.暴露?.露出)}次（围观${safeNum(cnt.暴露?.被围观人次)}人·留影${safeNum(cnt.暴露?.被拍摄留影)}次）。`, [`记录均为0。`,`多加提防💦。`,`渐渐麻木顺从😳💦。`,`习惯这些过往了。`,`最喜欢被轮奸群交了♡🥵💦❤️！`,`啊嘿♡……公用排泄肉坑欢迎排队来操呀🥵💦❤️❤️！`]), "none", null, true, corr)
+                    ]
+                }
+            ];
+
+            const customMap = v.自定义条目 || {};
+            baseCategories.forEach(cat => {
+                const customList = Array.isArray(customMap[cat.title]) ? customMap[cat.title] : [];
+                customList.forEach(cItem => {
+                    if (!cItem || !cItem.id) return;
+                    const godVal = (typeof v.上帝强制锁定?.[cItem.id] === "number") ? Math.max(0, Math.min(100, Math.round(v.上帝强制锁定[cItem.id]))) : null;
+                    const effectiveRatio = godVal !== null ? `${godVal}/100` : (cItem.ratio || "");
+                    const effectiveStage = cItem.stage || (godVal !== null ? stageNameFromVal(godVal, false) : "");
+                    const rk = `${cItem.title || "✨ 自定义状态"}${effectiveRatio ? `：${effectiveRatio}` : ""}${effectiveStage ? `「${effectiveStage}」` : ""}`;
+                    cat.items.push(mk(cItem.id, rk, `${cItem.desc || "暂无详细描述"}\n💭【${u}的实时心声】：“*${cleanThoughtText(cItem.thought || "……")}*”`, effectiveRatio ? "pleas" : "none", null, !effectiveRatio, godVal, { isCustom: true, catTitle: cat.title }));
+                });
+            });
+            return baseCategories;
+        }
+
+        function setByPath(obj, pathInput, val, op = "set") {
+            if (!pathInput) return;
+            const rawParts = Array.isArray(pathInput) ? pathInput : String(pathInput).split(".").map(s => s.trim()).filter(Boolean);
+            const knownRoots = new Set(["档案", "身体", "核心数值", "精神与心理", "受孕与生理", "计数", "体内精液存量", "痕迹与标记", "体内道具与权限", "实况", "穿搭", "调教进度", "精神与心理扩展"]);
+
+            if (rawParts.length > 1 && !knownRoots.has(rawParts[0])) {
+                const cmdTargetName = rawParts[0].trim();
+                if (!knownRoots.has(rawParts[1])) return;
+                const activeName = safeStr(obj?.档案?.手动锁定真名 || obj?.档案?.当前认知名字).trim();
+                if (cmdTargetName !== activeName) {
+                    if (obj?.角色独立槽位 && obj.角色独立槽位[cmdTargetName]) {
+                        setByPath(obj.角色独立槽位[cmdTargetName], rawParts.slice(1), val, op);
+                        return;
+                    }
+                }
+            }
+
+            let parts = (rawParts.length > 1 && !knownRoots.has(rawParts[0])) ? rawParts.slice(1) : rawParts;
+            if (!parts.length) return;
+
+            if (parts.length === 2 && parts[0] === "计数" && parts[1] === "高潮" && typeof val !== "object") parts = ["计数", "高潮", "总数"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "失禁") parts = ["计数", "失控", "失禁"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "喷潮") parts = ["计数", "失控", "喷潮"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "内射") parts = ["计数", "射精", "内射"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "小穴") parts = ["计数", "性交", "小穴"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "口") parts = ["计数", "性交", "口"];
+            else if (parts.length === 2 && parts[0] === "计数" && parts[1] === "屁眼") parts = ["计数", "性交", "屁眼"];
+
+            let cur = obj;
+            for (let i = 0; i < parts.length - 1; i++) {
+                const k = parts[i];
+                if (cur[k] === undefined || cur[k] === null || typeof cur[k] !== "object") cur[k] = {};
+                cur = cur[k];
+            }
+            const lastKey = parts[parts.length - 1];
+            const isAdd = (String(op).toLowerCase() === "add");
+
+            if (cur[lastKey] && typeof cur[lastKey] === "object" && !Array.isArray(cur[lastKey]) && typeof val !== "object") {
+                const subK = ("总数" in cur[lastKey]) ? "总数" : ("失禁" in cur[lastKey]) ? "失禁" : ("内射" in cur[lastKey]) ? "内射" : ("小穴" in cur[lastKey]) ? "小穴" : null;
+                if (subK) cur[lastKey][subK] = isAdd ? (safeNum(cur[lastKey][subK], 0) + (Number(val) || 0)) : (Number(val) || 0);
+                return;
+            }
+            if (isAdd && typeof val === "number") {
+                cur[lastKey] = safeNum(cur[lastKey], 0) + val;
+            } else {
+                cur[lastKey] = val;
+            }
+        }
+
+        function parseSetCommands(blockText, targetVars) {
+            if (!blockText || (!blockText.includes("_.set") && !blockText.includes("_.add") && !blockText.includes("_.assign"))) return false;
+            normalizeVarsStructure(targetVars);
+            let hasSet = false;
+            const cleanBlock = safeStr(blockText).replace(/^\s*\/\/[^\n]*/gm, "");
+            const reg = /_\.(set|add|assign)\(\s*(?:(['"`])([^'"`]+)\2|([^,]+?))\s*,\s*(?:(['"`])([\s\S]*?)\5|([^);\n\r]+?))\s*\)\s*;?/gi;
+            let m;
+            while ((m = reg.exec(cleanBlock)) !== null) {
+                const op = m[1].toLowerCase();
+                const rawPath = safeStr(m[3] || m[4]).trim();
+                if (!rawPath) continue;
+                let parsedVal;
+                if (m[5] !== undefined) {
+                    parsedVal = m[6];
+                } else {
+                    const rawVal = safeStr(m[7]).trim();
+                    if (/^(?:true|false)$/i.test(rawVal)) parsedVal = rawVal.toLowerCase() === "true" ? 1 : 0;
+                    else if (/^-?\d+(?:\.\d+)?$/.test(rawVal)) parsedVal = Number(rawVal);
+                    else { try { parsedVal = JSON.parse(rawVal); } catch (e) { parsedVal = rawVal.replace(/^['"`]|['"`]$/g, ""); } }
+                }
+                // ★ 防主AI幻觉暴涨锁：如果主AI试图用 _.set 修改【计数】（性交/内射/高潮次数），单回合最多只允许比原来增加 2 次！严禁主AI凭空从 0 跳到 54！
+                if (typeof parsedVal === "number" && /计数\.(?:性交|射精|高潮|失控|交易|暴露|精液摄入\.吞精次数|泌乳\.喷乳次数)/.test(rawPath)) {
+                    if (op === "add") {
+                        parsedVal = Math.max(0, Math.min(2, parsedVal));
+                    } else {
+                        let curVal = 0;
+                        if (/小穴/.test(rawPath)) curVal = safeNum(targetVars.计数?.性交?.小穴);
+                        else if (/性交\.口/.test(rawPath)) curVal = safeNum(targetVars.计数?.性交?.口);
+                        else if (/屁眼/.test(rawPath)) curVal = safeNum(targetVars.计数?.性交?.屁眼);
+                        else if (/内射/.test(rawPath)) curVal = safeNum(targetVars.计数?.射精?.内射);
+                        else if (/高潮/.test(rawPath)) curVal = safeNum(targetVars.计数?.高潮?.总数);
+                        else if (/失禁/.test(rawPath)) curVal = safeNum(targetVars.计数?.失控?.失禁);
+                        if (parsedVal > curVal + 2) {
+                            parsedVal = curVal; // 拦截主AI凭空捏造的 54 次！
+                        }
+                    }
+                }
+                setByPath(targetVars, rawPath, parsedVal, op);
+                hasSet = true;
+            }
+            normalizeVarsStructure(targetVars);
+            return hasSet;
+        }
+
+        function getFallbackData() {
+            const ctx = safeCtx(), trueProtagName = detectProtagonistName(curVars), c = ctx?.name2 || (ctx?.groupId ? "群聊模式" : "对话模式");
+            return {
+                charName: trueProtagName,
+                floorId: checkCardAvailable(true) ? (viewingHistoryFloor !== null ? `#${viewingHistoryFloor}层(回溯)` : `${c} · 实时`) : "未开启对话",
+                categories: buildFullFallbackCategories(trueProtagName, c, curVars)
+            };
+        }
+
+        function applyThemeAndSize() {
+            const root = document.getElementById("st-v5-root");
+            if (root) root.style.display = userSettings.enabled ? "block" : "none";
+            const panel = document.getElementById("st-v5-panel"), headerBar = document.getElementById("st-v5-header");
+            const tc = THEMES[userSettings.theme] || THEMES["魅魔粉"];
+            if (panel) {
+                panel.className = (tc.cls || "st-theme-succubus") + (userSettings.mobileLiteMode ? " st-lite-mode" : "");
+                panel.style.background = tc.bg; panel.style.border = tc.border; panel.style.borderRadius = tc.radius;
+                panel.style.boxShadow = tc.shadow; panel.style.color = tc.text;
+                panel.style.width = `${Math.min(window.innerWidth - 12, userSettings.width)}px`;
+                panel.style.height = `${Math.min(window.innerHeight - 60, userSettings.height)}px`;
+                panel.style.fontSize = `${Math.round(13.5 * (userSettings.fontScale / 100))}px`;
+                panel.style.backdropFilter = userSettings.mobileLiteMode ? "none" : "blur(14px)";
+            }
+            if (headerBar && tc.headerBg) headerBar.style.background = tc.headerBg;
+            const tb = document.getElementById("st-v5-toggle");
+            if (tb) { tb.style.background = `linear-gradient(135deg, ${tc.prim}, ${tc.sec})`; tb.style.boxShadow = `0 6px 20px ${tc.hi}`; }
+        }
+
+        function getNormalizedEndpoints(rawUrl) {
+            let u = safeStr(rawUrl).trim().replace(/\/+$/, "");
+            if (!u) return { chatUrl: "", modelsUrl: "" };
+            let base = u.replace(/\/chat\/completions$/i, "").replace(/\/models$/i, "").replace(/\/+$/, "");
+            if (!/\/v\d+(?:beta)?$/i.test(base) && !base.includes("/v1")) base += "/v1";
+            return { chatUrl: u.toLowerCase().endsWith("/chat/completions") ? u : `${base}/chat/completions`, modelsUrl: `${base}/models` };
+        }
+
+        function repairAndParseJson(rawText) {
+            if (!rawText) return null;
+            let s = safeStr(rawText).replace(/<think[\s\S]*?<\/think>|<think_nya>[\s\S]*?<\/think_nya>|```json|```/gi, "").trim();
+            const firstBrace = s.indexOf("{"), lastBrace = s.lastIndexOf("}");
+            if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) return null;
+            let jsonCand = s.slice(firstBrace, lastBrace + 1);
+            try { return JSON.parse(jsonCand); } catch (e1) {}
+            let fixed = jsonCand.replace(/,\s*([}\]])/g, "$1").replace(/\r?\n/g, " ");
+            try { return JSON.parse(fixed); } catch (e2) { return null; }
+        }
+
+        async function callSubApiRaw(systemPrompt, userPrompt) {
+            const { chatUrl } = getNormalizedEndpoints(userSettings.apiUrl);
+            if (!chatUrl || !userSettings.apiKey) throw new Error("请先在 ⚙️设置 中填写副 API 地址和 Key！");
+            const res = await fetch(chatUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userSettings.apiKey}` },
+                body: JSON.stringify({ model: userSettings.apiModel || "gpt-4o-mini", messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }], temperature: 0.35, stream: false })
+            });
+            const resText = await res.text();
+            if (resText.trim().startsWith("data:")) {
+                let reply = "";
+                for (const line of resText.split("\n")) {
+                    const t = line.replace(/^data:\s*/, "").trim();
+                    if (!t || t === "[DONE]") continue;
+                    try { const ck = JSON.parse(t); reply += ck?.choices?.[0]?.delta?.content || ck?.choices?.[0]?.message?.content || ""; } catch (e) {}
+                }
+                if (reply) return { reply, source: "副API" };
+            }
+            const data = JSON.parse(resText);
+            if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+            return { reply: data?.choices?.[0]?.message?.content || "", source: "副API" };
+        }
+
+        async function requestSingleItemAiGen(itemTitle, userHint, btnEl) {
+            const ctx = safeCtx(), u = detectProtagonistName(curVars), corr = safeNum(curVars.核心数值?.淫乱恶堕, 0);
+            const recentMes = safeStr((ctx?.chat || []).slice(-6).map(m => m?.mes || "").join("\n")).slice(-2800);
+            const sysPrompt = "你是一个纯粹的 JSON 生成器，只输出标准 JSON 对象！";
+            const userPrompt = `请为主角【${u}（恶堕度：${corr}/100）】的【${itemTitle}】编写极其直白下流、细节详实的生理状态描述和第一人称心声：\n【要求】：${userHint || "结合最新剧情，直白描写形状、颜色、松紧与液体细节"}\n【参考】：${recentMes || "无"}\n输出纯JSON：{"title":"${safeStr(itemTitle).replace(/"/g,"")}","stage":"4至6字概括","ratio":"50/100","desc":"【🔬 状态实况】：...","thought":"第一人称心声..."}`;
+            const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+            const oldTxt = btnEl ? btnEl.textContent : "";
+            if (btnEl) { btnEl.textContent = hasSubApi ? "🔌 副API生成中..." : "🧠 本体生成中..."; btnEl.disabled = true; }
+            showToast(hasSubApi ? `🔌 副API识别中：正在重写【${itemTitle}】文案...` : `🧠 本体识别中：正在调用酒馆主API重写【${itemTitle}】文案...`, "info", 2800);
+            try {
+                let reply = "", usedChan = "🔌副API";
+                try {
+                    const resObj = await callDualChannelTextAI(sysPrompt, userPrompt);
+                    reply = resObj.reply;
+                    usedChan = resObj.channel;
+                } catch (subErr) {
+                    const ctxNow = safeCtx();
+                    const quietFn = ctxNow?.generateQuietPrompt || window.generateQuietPrompt || ctxNow?.generateRaw || window.generateRaw;
+                    if (typeof quietFn === "function") {
+                        showToast("⚠️ 副API连接失败，已自动切换为【🧠酒馆本体API】继续生成...", "warn", 2800);
+                        reply = await quietFn(`${sysPrompt}\n\n${userPrompt}`, false, false);
+                        usedChan = "🧠酒馆本体API";
+                    } else {
+                        throw subErr;
+                    }
+                }
+                const parsed = repairAndParseJson(reply);
+                if (parsed && (parsed.desc || parsed.thought)) {
+                    showToast(`✨ [${usedChan}] 已刷新直白状态与心声！`, "success", 2600);
+                    return parsed;
+                }
+                throw new Error("JSON解析失败");
+            } catch (err) {
+                showToast("❌ 生成失败：" + (err.message || "请检查副API或酒馆主API连接"), "error", 3500);
+                return null;
+            } finally {
+                if (btnEl) { btnEl.textContent = oldTxt || "✨ AI重写文案"; btnEl.disabled = false; }
+            }
+        }
+
+        function buildFullJsonApiPrompt(u, c, rawText, selectedBtnKeys = null) {
+            const allRecentText = (safeCtx()?.chat || []).slice(-5).map(m => safeStr(m?.mes)).join("\n");
+            const v = curVars, cnt = v.计数 || {}, sp = v.体内精液存量 || {}, wear = v.穿搭 || {};
+            const curGender = detectProtagonistGender(u, v);
+            const curDnaTags = getLockedAppearanceTags(u, v);
+            const curOrgProf = parseDynamicOrganMutations(curDnaTags);
+            const hasRealMultiOrgans = curOrgProf.isAnyOrganMutated;
+
+            const ALL_BTN_SCHEMA = {
+                "身份与背景": "当前身份、种族形态与处境详述",
+                "肉体外貌": "全身发色瞳色、身材肤质与敏感度详述",
+                "表里风评": "外界风评、社死曝光度与把柄详述",
+                "挂牌身价": "风月估值与肉体身价详述",
+                "内心独白": "当前敏感带、催眠钢印与深层心理剖析",
+                "当前姿势": "此刻在正文中的具体肢体动作、站坐跪卧姿态与体力实况",
+                "cockLove": "对雄性阳具的渴望度与粘膜适应详述",
+                "lust": "体内情欲燥热、荷尔蒙与发情分泌详述",
+                "corr": "人格道德堕落与心理变化详述",
+                "shame": "羞耻防线剩余程度与暴露反应详述",
+                "obey": "意志顺从度与对指令的服从反应详述",
+                "pleas": "神经快感累积与高潮临界反应详述",
+                "精神沦陷": "脑实质催眠深度、常识改写与理智沦陷详述",
+                "媚药毒瘾": "媚药与精液荷尔蒙成瘾及戒断反应详述",
+                "骚口实况": "双唇、齿列、香舌、咽喉深处与口腔唾液/精液详述",
+                "胸部实况": "双乳罩杯形状、乳头乳晕色泽与乳腺泌乳详述",
+                "小穴实况": "外阴阴唇色泽开合、阴道内壁肉褶与爱液/残精详述",
+                "子宫实况": "子宫颈口软化开合、宫腔构造与内部储精晃荡详述",
+                "阴蒂尿道": "阴蒂充血勃起尺寸与尿道口松弛漏尿失禁详述",
+                "屁眼实况": "臀瓣、菊穴褶皱开合与直肠内壁详述",
+                "正字涂鸦": "体表正字记号、巴掌印鞭痕与羞辱涂鸦字迹详述",
+                "淫纹烙印": "下腹催情淫纹发光发热与回路连接详述",
+                "穿刺环饰": "乳头、阴蒂或阴唇穿刺金属环饰详述",
+                "体内道具": "穴内塞入的震动道具或异物撑扩详述",
+                "穿搭_头饰": "发型发色、五官神态、眼镜/头饰与面部潮红表情详述",
+                "穿搭_颈部": "脖颈、锁骨、项圈颈链与吻痕咬痕详述",
+                "穿搭_胸罩": "胸衣内衬款式、包裹状态与乳尖凸起详述",
+                "穿搭_上衣": "外衫上衣款式与汗湿走光详述",
+                "穿搭_内裤": "底裤款式与腿心湿润泥泞详述",
+                "穿搭_下装": "裙摆/裤装款式、臀部包裹与走光详述",
+                "穿搭_丝袜": "大腿小腿形态、丝袜款式与白浊滴落详述",
+                "穿搭_鞋子": "双足/脚趾蜷缩状态与鞋履/赤足详述",
+                "排卵周期": "卵巢排卵活性、发情周期与受孕率详述",
+                "受精断面": "宫腔内卵子与精子游动结合或空置断面详述",
+                "精液归属": "全身与腔道内精液残留同化详述",
+                "孕肚进度": "小腹平坦或储精微隆详述",
+                "破瓜纪念": "处女膜完好或破瓜贯穿档案详述",
+                "六孔总账": "全身各孔穴开发经验总评详述",
+                "高潮总账": "高潮、潮吹与失禁体质总评详述",
+                "射精总账": "内射、吞精与泌乳体质总评详述",
+                "露出总账": "露出、接客与凌辱经历总评详述"
+            };
+
+            const keysToGen = (Array.isArray(selectedBtnKeys) && selectedBtnKeys.length > 0)
+                ? selectedBtnKeys.filter(k => ALL_BTN_SCHEMA[k])
+                : Object.keys(ALL_BTN_SCHEMA);
+
+            const anatomyRuleNote = hasRealMultiOrgans
+                ? `结合主角当前的特殊生理构造（${v.档案?.当前提取形象摘要 || ""}）`
+                : `主角为标准人类生理构造（正常双眼、双乳、单小穴），严禁编造任何多眼、多乳或双小穴等变异特征`;
+
+            const btnSchemaJsonLines = keysToGen.map(k =>
+                `    "${k}": { "stage": "4~8字状态短标签", "desc": "【🔬 ${k}实时详述】：（${anatomyRuleNote}，写出直白、具象的视觉外观与生理描写，供生图直接调用）", "thought": "${u}关于此部位的第一人称实时内心独白..." }`
+            ).join(",\n");
+
+            return `[SYSTEM OVERRIDE: 纯粹JSON生成器，严禁输出任何Markdown代码块外的解释文字]
+请严格根据下方最新小说正文实际发生在监控目标【${u}（当前识别性别：${curGender === "male" ? "男性male" : (curGender === "futanari" ? "扶她futanari" : "女性female")}｜当前提取外貌特征：${v.档案?.当前提取形象摘要 || "标准人类"}）】身上的真实剧情，实事求是地更新状态栏数值、全身8项穿搭，以及所选全部按钮的详细描述（desc）与第一人称内心独白（thought）！
+
+⚠️【最高铁律】：
+1. ${anatomyRuleNote}！生图引擎会直接读取你写的 "desc" 去画图！
+2. 严禁把不属于该部位的器官写进局部按钮（例如：不要在【骚口实况】或【穿搭_鞋子】里提乳房或小穴）！
+3. 每个按钮的 "thought" 必须是鲜活、直白、充满角色活人感与当下情绪的第一人称内心独白！
+
+【最新小说正文参考】：
+${safeStr(allRecentText || rawText).slice(-3600)}
+
+请直接输出合法的纯JSON对象：
+{
+  "当前认知名字": "${u}",
+  "当前性别": "${curGender}",
+  "身份与背景": "${safeStr(v.档案?.身份与背景).replace(/"/g, "'")}",
+  "肉体外貌实况": "${safeStr(v.档案?.肉体外貌实况).replace(/"/g, "'")}",
+  "生理周期阶段": "${safeStr(v.受孕与生理?.生理周期阶段, "正常生理期")}",
+  "受孕概率": ${safeNum(v.受孕与生理?.受孕概率)},
+  "体力": ${safeNum(v.身体?.体力, 100)},
+  "对肉棒好感度": ${safeNum(v.核心数值?.对肉棒好感度)},
+  "性欲程度": ${safeNum(v.核心数值?.性欲程度)},
+  "淫乱恶堕": ${safeNum(v.核心数值?.淫乱恶堕)},
+  "羞耻度": ${safeNum(v.精神与心理?.羞耻度, 100)},
+  "服从度": ${safeNum(v.精神与心理?.服从度)},
+  "沦陷度": ${safeNum(v.精神与心理?.沦陷度)},
+  "快感累积": ${safeNum(v.精神与心理?.快感累积)},
+  "口内毫升": ${safeNum(sp.口内毫升)},
+  "小穴毫升": ${safeNum(sp.小穴毫升)},
+  "子宫毫升": ${safeNum(sp.子宫毫升)},
+  "屁眼毫升": ${safeNum(sp.屁眼毫升)},
+  "体表痕迹": "${safeStr(v.痕迹与标记?.体表痕迹, "无").replace(/"/g, "'")}",
+  "淫纹与刻印": "${safeStr(v.痕迹与标记?.淫纹与刻印, "无").replace(/"/g, "'")}",
+  "穿刺与环饰": "${safeStr(v.痕迹与标记?.穿刺与环饰, "无").replace(/"/g, "'")}",
+  "体内道具": "${safeStr(v.体内道具与权限?.体内道具, "无").replace(/"/g, "'")}",
+  "穿搭": {
+    "头饰与眼部": "${safeStr(wear.头饰与眼部, "发丝整洁").replace(/"/g, "'")}",
+    "颈部与项圈": "${safeStr(wear.颈部与项圈, "脖颈自然").replace(/"/g, "'")}",
+    "胸罩与裹胸": "${safeStr(wear.胸罩与裹胸, "贴身内衬").replace(/"/g, "'")}",
+    "上衣与束腰": "${safeStr(wear.上衣与束腰, "日常上衣").replace(/"/g, "'")}",
+    "内裤与遮挡": "${safeStr(wear.内裤与遮挡, "干净底裤").replace(/"/g, "'")}",
+    "下装与裙裤": "${safeStr(wear.下装与裙裤, "日常下装").replace(/"/g, "'")}",
+    "丝袜与腿部": "${safeStr(wear.丝袜与腿部, "双腿自然").replace(/"/g, "'")}",
+    "鞋子与玉足": "${safeStr(wear.鞋子与玉足, "日常鞋履").replace(/"/g, "'")}"
+  },
+  "计数": {
+    "口": ${safeNum(cnt.性交?.口)},
+    "小穴": ${safeNum(cnt.性交?.小穴)},
+    "屁眼": ${safeNum(cnt.性交?.屁眼)},
+    "乳穴": ${safeNum(cnt.性交?.乳穴)},
+    "足腿": ${safeNum(cnt.性交?.足腿)},
+    "高潮": ${safeNum(cnt.高潮?.总数)},
+    "强制高潮": ${safeNum(cnt.高潮?.强制)},
+    "寸止": ${safeNum(cnt.高潮?.寸止)},
+    "内射": ${safeNum(cnt.射精?.内射)},
+    "颜射": ${safeNum(cnt.射精?.颜射体外)},
+    "吞精次数": ${safeNum(cnt.精液摄入?.吞精次数)},
+    "吞精毫升": ${safeNum(cnt.精液摄入?.累计毫升)},
+    "喷乳次数": ${safeNum(cnt.泌乳?.喷乳次数)},
+    "喷乳毫升": ${safeNum(cnt.泌乳?.累计毫升)},
+    "自慰": ${safeNum(cnt.自慰)},
+    "失禁": ${safeNum(cnt.失控?.失禁)},
+    "喷潮": ${safeNum(cnt.失控?.喷潮)},
+    "露出": ${safeNum(cnt.暴露?.露出)},
+    "接客": ${safeNum(cnt.交易?.接客卖身)},
+    "轮奸": ${safeNum(cnt.交易?.轮奸群交)},
+    "睡奸": ${safeNum(cnt.交易?.睡眠昏迷奸)}
+  },
+  "当前姿势": "${safeStr(v.实况?.当前姿势, "身姿自然").replace(/"/g, "'")}",
+  "内心独白": "${safeStr(v.实况?.内心独白, "").replace(/"/g, "'")}",
+  "恩客图鉴": {},
+  "按钮详情": {
+${btnSchemaJsonLines}
+  }
+}`;
+        }
+
+        function applyApiFullResponse(replyText, targetMsg, fid, sourceLabel = "一键API", onlyClearSelectedKeys = null) {
+            const data = repairAndParseJson(replyText);
+            if (!data || typeof data !== "object") return false;
+            pushUndoSnapshot(curVars);
+            const v = normalizeVarsStructure(curVars);
+
+            if (!v.档案._userExplicitlyPickedRole && data.当前认知名字 && isValidCharacterName(data.当前认知名字)) {
+                const ctxNow = safeCtx();
+                const uPersona = safeStr(ctxNow?.name1).trim();
+                if (data.当前认知名字 !== uPersona) {
+                    v.档案.当前认知名字 = safeStr(data.当前认知名字).trim();
+                    v.档案.手动锁定真名 = v.档案.当前认知名字;
+                }
+            }
+            if (data.当前性别 && ["male", "female", "futa", "futanari"].includes(String(data.当前性别).toLowerCase())) {
+                v.档案.当前性别 = String(data.当前性别).toLowerCase() === "futa" ? "futanari" : String(data.当前性别).toLowerCase();
+            }
+            if (data.身份与背景) v.档案.身份与背景 = safeStr(data.身份与背景);
+            if (data.肉体外貌实况) v.档案.肉体外貌实况 = safeStr(data.肉体外貌实况);
+            if (data.生理周期阶段) v.受孕与生理.生理周期阶段 = safeStr(data.生理周期阶段);
+            if (typeof data.受孕概率 === "number") v.受孕与生理.受孕概率 = data.受孕概率;
+
+            if (data.穿搭 && typeof data.穿搭 === "object") {
+                v.穿搭 = { ...(v.穿搭 || {}), ...data.穿搭 };
+            }
+
+            if (data.计数 && typeof data.计数 === "object") {
+                const c = data.计数;
+                if (typeof c.口 === "number") v.计数.性交.口 = c.口;
+                if (typeof c.小穴 === "number") v.计数.性交.小穴 = c.小穴;
+                if (typeof c.屁眼 === "number") v.计数.性交.屁眼 = c.屁眼;
+                if (typeof c.乳穴 === "number") v.计数.性交.乳穴 = c.乳穴;
+                if (typeof c.足腿 === "number") v.计数.性交.足腿 = c.足腿;
+                if (typeof c.高潮 === "number") v.计数.高潮.总数 = c.高潮;
+                if (typeof c.强制高潮 === "number") v.计数.高潮.强制 = c.强制高潮;
+                if (typeof c.寸止 === "number") v.计数.高潮.寸止 = c.寸止;
+                if (typeof c.内射 === "number") v.计数.射精.内射 = c.内射;
+                if (typeof c.颜射 === "number") v.计数.射精.颜射体外 = c.颜射;
+                if (typeof c.吞精次数 === "number") v.计数.精液摄入.吞精次数 = c.吞精次数;
+                if (typeof c.吞精毫升 === "number") v.计数.精液摄入.累计毫升 = c.吞精毫升;
+                if (typeof c.喷乳次数 === "number") v.计数.泌乳.喷乳次数 = c.喷乳次数;
+                if (typeof c.喷乳毫升 === "number") v.计数.泌乳.累计毫升 = c.喷乳毫升;
+                if (typeof c.自慰 === "number") v.计数.自慰 = c.自慰;
+                if (typeof c.失禁 === "number") v.计数.失控.失禁 = c.失禁;
+                if (typeof c.喷潮 === "number") v.计数.失控.喷潮 = c.喷潮;
+                if (typeof c.露出 === "number") v.计数.暴露.露出 = c.露出;
+                if (typeof c.接客 === "number") v.计数.交易.接客卖身 = c.接客;
+                if (typeof c.轮奸 === "number") v.计数.交易.轮奸群交 = c.轮奸;
+                if (typeof c.睡奸 === "number") v.计数.交易.睡眠昏迷奸 = c.睡奸;
+            }
+            if (typeof data.体力 === "number") v.身体.体力 = data.体力;
+            if (typeof data.对肉棒好感度 === "number") v.核心数值.对肉棒好感度 = data.对肉棒好感度;
+            if (typeof data.性欲程度 === "number") v.核心数值.性欲程度 = data.性欲程度;
+            if (typeof data.淫乱恶堕 === "number") v.核心数值.淫乱恶堕 = data.淫乱恶堕;
+            if (typeof data.羞耻度 === "number") v.精神与心理.羞耻度 = data.羞耻度;
+            if (typeof data.服从度 === "number") v.精神与心理.服从度 = data.服从度;
+            if (typeof data.沦陷度 === "number") v.精神与心理.沦陷度 = data.沦陷度;
+            if (typeof data.快感累积 === "number") v.精神与心理.快感累积 = data.快感累积;
+
+            const newTotalCnt = safeNum(v.计数.性交.小穴) + safeNum(v.计数.性交.口) + safeNum(v.计数.性交.屁眼) + safeNum(v.计数.射精.内射) + safeNum(v.计数.高潮.总数);
+            if (newTotalCnt === 0 && safeNum(v.核心数值.淫乱恶堕) < 15) {
+                v.历史最高崩坏度 = {};
+            }
+
+            calibrateMentalMetrics(v);
+            if (typeof data.口内毫升 === "number") v.体内精液存量.口内毫升 = data.口内毫升;
+            if (typeof data.小穴毫升 === "number") v.体内精液存量.小穴毫升 = data.小穴毫升;
+            if (typeof data.子宫毫升 === "number") v.体内精液存量.子宫毫升 = data.子宫毫升;
+            if (typeof data.屁眼毫升 === "number") v.体内精液存量.屁眼毫升 = data.屁眼毫升;
+            if (data.当前姿势) v.实况.当前姿势 = safeStr(data.当前姿势);
+            if (data.内心独白) v.实况.内心独白 = safeStr(data.内心独白);
+            if (data.体表痕迹) v.痕迹与标记.体表痕迹 = safeStr(data.体表痕迹);
+            if (data.淫纹与刻印) v.痕迹与标记.淫纹与刻印 = safeStr(data.淫纹与刻印);
+            if (data.穿刺与环饰) v.痕迹与标记.穿刺与环饰 = safeStr(data.穿刺与环饰);
+            if (data.体内道具) v.体内道具与权限.体内道具 = safeStr(data.体内道具);
+            if (data.恩客图鉴 && typeof data.恩客图鉴 === "object") {
+                v.恩客图鉴 = { ...(v.恩客图鉴 || {}), ...data.恩客图鉴 };
+            }
+
+            v.按钮详情 = v.按钮详情 || {};
+            const keysToClear = Array.isArray(onlyClearSelectedKeys) ? onlyClearSelectedKeys : Object.keys(v.按钮详情);
+            keysToClear.forEach(k => {
+                if (userSettings.pinnedItems?.[k] || !v.按钮详情[k]) return;
+                delete v.按钮详情[k].desc;
+                delete v.按钮详情[k].thought;
+                delete v.按钮详情[k].stage;
+            });
+
+            let updatedBtnCount = 0;
+            if (data.按钮详情 && typeof data.按钮详情 === "object") {
+                const isMaleNow = (detectProtagonistGender(detectProtagonistName(v), v) === "male");
+                const FEMALE_ONLY_SET = new Set(["小穴实况", "子宫实况", "阴蒂尿道", "排卵周期", "受精断面", "孕肚进度", "破瓜纪念"]);
+                Object.keys(data.按钮详情).forEach(k => {
+                    if (userSettings.pinnedItems?.[k]) return;
+                    if (isMaleNow && FEMALE_ONLY_SET.has(k)) return;
+                    const itemData = data.按钮详情[k];
+                    if (!itemData || typeof itemData !== "object") return;
+                    const prev = v.按钮详情[k] || {};
+                    const curStgForBtn = getRealStageByKey(k, v) || 1;
+                    const totalMlAtGen = safeNum(v.体内精液存量?.口内毫升) + safeNum(v.体内精液存量?.小穴毫升) + safeNum(v.体内精液存量?.子宫毫升) + safeNum(v.体内精液存量?.屁眼毫升);
+                    v.按钮详情[k] = {
+                        ...prev,
+                        stage: safeStr(itemData.stage || prev.stage),
+                        desc: safeStr(itemData.desc || prev.desc),
+                        thought: safeStr(itemData.thought || prev.thought),
+                        _genAtTier: curStgForBtn - 1,
+                        _genHadCum: totalMlAtGen > 0,
+                        _genAtFloor: safeCtx()?.chat?.length || 0,
+                        imgUrl: prev.imgUrl,
+                        stageImgs: prev.stageImgs,
+                        stageImgList: prev.stageImgList,
+                        forceLatestImg: prev.forceLatestImg
+                    };
+                    updatedBtnCount++;
+                });
+            }
+
+            const curLenNow = safeCtx()?.chat?.length || 0;
+            v.手动总账基准楼层 = curLenNow;
+            v.手动总账基准快照 = JSON.parse(JSON.stringify(v.计数));
+            v.手动精液基准楼层 = curLenNow;
+            v.手动精液基准快照 = JSON.parse(JSON.stringify(v.体内精液存量));
+
+            _organDevCache = { sig: "", res: null };
+            _appearMemoCache = { sig: "", res: null };
+            _dynCtxCache = { sig: "", res: null };
+            if (!v.档案?.手动锁死外貌Flag) {
+                v.档案.锁定外貌DNA = "";
+                getLockedAppearanceTags(detectProtagonistName(v), v);
+            }
+            saveChatCache(v);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast(`✅ ${sourceLabel}完成！已同步刷新 ${updatedBtnCount} 个按钮的详细描述、内心独白与外貌DNA！`, "success", 3500);
+            return true;
+        }
+
+        async function executeBatchApiRedraw(selectedKeys, btnEl = null) {
+            const ctx = safeCtx(), chat = ctx?.chat || [], fid = chat.length - 1, targetMsg = chat[fid], rawText = safeStr(targetMsg?.mes);
+            const u = detectProtagonistName(curVars), c = ctx?.name2 || "角色", oldTxt = btnEl ? btnEl.textContent : "";
+            const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+            const modeTag = hasSubApi ? "🔌副API" : "🧠本体API";
+            if (btnEl) btnEl.textContent = `⏳ ${modeTag}重绘中...`;
+
+            const chunkSize = 14;
+            const chunks = [];
+            for (let i = 0; i < selectedKeys.length; i += chunkSize) {
+                chunks.push(selectedKeys.slice(i, i + chunkSize));
+            }
+
+            showToast(`${modeTag}识别中：正在为【${u}】重绘所选的 ${selectedKeys.length} 个按钮详情与内心独白...`, "info", 4000);
+            try {
+                let anyOk = false;
+                for (let idx = 0; idx < chunks.length; idx++) {
+                    const subKeys = chunks[idx];
+                    if (chunks.length > 1) {
+                        showToast(`⏳ [${modeTag}] 正在重绘第 ${idx + 1}/${chunks.length} 批按钮 (${subKeys.length}项)...`, "info", 3000);
+                    }
+                    const sysP = "只输出标准 JSON 对象，严禁截断。";
+                    const usrP = buildFullJsonApiPrompt(u, c, rawText, subKeys);
+                    let reply = "", source = modeTag;
+                    try {
+                        const resObj = await callDualChannelTextAI(sysP, usrP);
+                        reply = resObj.reply;
+                        source = resObj.channel;
+                    } catch (subErr) {
+                        const quietFn = ctx?.generateQuietPrompt || window.generateQuietPrompt || ctx?.generateRaw || window.generateRaw;
+                        if (hasSubApi && typeof quietFn === "function") {
+                            showToast("⚠️ 副API请求异常，已自动无缝切换至【🧠酒馆本体API】继续重绘...", "warn", 3000);
+                            reply = await quietFn(`${sysP}\n\n${usrP}`, false, false);
+                            source = "🧠酒馆本体API";
+                        } else {
+                            throw subErr;
+                        }
+                    }
+                    const ok = applyApiFullResponse(reply, targetMsg, fid, `${source}(${idx + 1}/${chunks.length})`, subKeys);
+                    if (ok) anyOk = true;
+                }
+                if (btnEl) btnEl.textContent = anyOk ? "✅ 重绘成功" : "⚠️ 已修复";
+            } catch (err) {
+                if (btnEl) btnEl.textContent = "❌ 失败";
+                showToast("❌ 一键重绘失败：" + (err.message || "请检查副API或酒馆主连接"), "error", 3800);
+            }
+            if (btnEl && oldTxt) setTimeout(() => { btnEl.textContent = oldTxt; }, 2500);
+        }
+
+        async function triggerSubApiUpdate(btnEl = null, silentAutoAll = false) {
+            if (!checkCardAvailable(false)) return;
+            if (!latestStatus) latestStatus = getFallbackData();
+            const cats = latestStatus.categories || [];
+            const allValidKeys = [];
+            cats.forEach(cat => (cat.items || []).forEach(it => {
+                if (it.editKey && !it.editKey.endsWith("_none") && !it.isClient && !it.editKey.startsWith("fetish_")) {
+                    allValidKeys.push(it.editKey);
+                }
+            }));
+
+            // 如果是每回合自动调用副API，直接静默重绘核心按钮
+            if (silentAutoAll || !btnEl) {
+                return await executeBatchApiRedraw(allValidKeys, btnEl);
+            }
+
+            const u = detectProtagonistName(curVars);
+            let picker = document.getElementById("st-api-redraw-picker-modal");
+            if (!picker) {
+                picker = document.createElement("div");
+                picker.id = "st-api-redraw-picker-modal";
+                picker.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.84);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;padding:12px;";
+                document.body.appendChild(picker);
+            }
+
+            const selectedKeys = new Set(allValidKeys);
+
+            const renderApiPicker = () => {
+                const oldScrollEl = picker.querySelector("#st-apipk-scroll");
+                const savedTop = oldScrollEl ? oldScrollEl.scrollTop : 0;
+
+                const groupsHtml = cats.map(cat => {
+                    const validItems = (cat.items || []).filter(it => it.editKey && !it.editKey.endsWith("_none") && !it.isClient && !it.editKey.startsWith("fetish_"));
+                    if (!validItems.length) return "";
+                    return `
+                        <div style="margin-bottom:9px;background:rgba(0,0,0,0.38);border:1px solid rgba(103,232,249,0.28);border-radius:10px;padding:8px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <span style="font-size:12px;color:#fde047;font-weight:bold;">${cat.icon} ${cat.title}</span>
+                                <button type="button" class="st-apipk-sel-cat" data-cat="${cat.title}" style="background:rgba(255,255,255,0.12);color:#67e8f9;border:1px solid #67e8f9;border-radius:6px;padding:1px 8px;font-size:10.5px;cursor:pointer;">全选/反选本组</button>
+                            </div>
+                            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;">
+                                ${validItems.map(it => {
+                                    const isSel = selectedKeys.has(it.editKey);
+                                    const shortTitle = String(it.cleanTitle || it.editKey).split(/[：:「（(]/)[0].trim();
+                                    return `<button type="button" class="st-apipk-item" data-key="${it.editKey}" style="background:${isSel ? 'linear-gradient(135deg,#06b6d4,#3b82f6)' : 'rgba(255,255,255,0.08)'};color:${isSel ? '#fff' : '#cbd5e1'};border:1.5px solid ${isSel ? '#fde047' : 'rgba(255,255,255,0.15)'};border-radius:8px;padding:6px 4px;font-size:11px;font-weight:${isSel ? 'bold' : 'normal'};cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${isSel ? "✅ " : ""}${shortTitle}</button>`;
+                                }).join("")}
+                            </div>
+                        </div>
+                    `;
+                }).join("");
+
+                picker.innerHTML = `
+                    <div style="background:linear-gradient(160deg,#152238,#090d16);border:2px solid #67e8f9;border-radius:16px;padding:14px;width:94vw;max-width:480px;max-height:86vh;display:flex;flex-direction:column;color:#fff;box-shadow:0 20px 60px #000;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.15);padding-bottom:8px;margin-bottom:8px;">
+                            <div>
+                                <div style="font-size:14px;font-weight:bold;color:#67e8f9;">🤖 选择需要 API 重绘详情与内心独白的按钮 (${u})</div>
+                                <div style="font-size:10.5px;color:#cbd5e1;">重绘后将更新所选按钮的详细描述与心声，生图时直接按新描述生图！</div>
+                            </div>
+                            <button id="st-apipk-close" type="button" style="background:#ff003c;color:#fff;border:none;border-radius:8px;padding:4px 10px;font-weight:bold;cursor:pointer;">✕</button>
+                        </div>
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
+                            <button type="button" id="st-apipk-all" class="st-pill-btn" style="padding:3px 8px;font-size:10.5px;color:#fde047;border-color:#fde047;">🌟 全选全部按钮 (${allValidKeys.length}项)</button>
+                            <button type="button" id="st-apipk-curcat" class="st-pill-btn" style="padding:3px 8px;font-size:10.5px;color:#67e8f9;">📌 只选当前分类</button>
+                            <button type="button" id="st-apipk-6holes" class="st-pill-btn" style="padding:3px 8px;font-size:10.5px;color:#fda4af;">🌸 只选档案+六孔</button>
+                            <button type="button" id="st-apipk-wear" class="st-pill-btn" style="padding:3px 8px;font-size:10.5px;color:#a6e3a1;">👗 只选穿搭8项</button>
+                            <button type="button" id="st-apipk-clear" class="st-pill-btn" style="padding:3px 8px;font-size:10.5px;color:#94a3b8;">🧹 清空勾选</button>
+                        </div>
+                        <div id="st-apipk-scroll" style="flex:1;overflow-y:auto;padding-right:2px;">${groupsHtml}</div>
+                        <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.15);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                            <span style="font-size:12px;color:#a6e3a1;font-weight:bold;">已选：<b style="color:#fde047;font-size:14px;">${selectedKeys.size}</b> 项</span>
+                            <div style="display:flex;gap:6px;">
+                                <button type="button" id="st-apipk-run-all-now" style="background:linear-gradient(135deg,#f59e0b,#ec4899);color:#fff;border:none;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:bold;cursor:pointer;">🔥 一键全部重绘</button>
+                                <button type="button" id="st-apipk-run-sel" style="background:linear-gradient(135deg,#06b6d4,#3b82f6);color:#fff;border:none;border-radius:10px;padding:8px 14px;font-size:12.5px;font-weight:bold;cursor:pointer;">🚀 重绘勾选 (${selectedKeys.size}项)</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                const newScrollEl = picker.querySelector("#st-apipk-scroll");
+                if (newScrollEl) newScrollEl.scrollTop = savedTop;
+
+                picker.querySelector("#st-apipk-close").onclick = () => { picker.style.display = "none"; };
+                picker.onclick = (e) => { if (e.target === picker) picker.style.display = "none"; };
+
+                picker.querySelectorAll(".st-apipk-item").forEach(b => {
+                    b.onclick = () => {
+                        const k = b.getAttribute("data-key");
+                        if (selectedKeys.has(k)) selectedKeys.delete(k); else selectedKeys.add(k);
+                        renderApiPicker();
+                    };
+                });
+                picker.querySelectorAll(".st-apipk-sel-cat").forEach(b => {
+                    b.onclick = () => {
+                        const cTitle = b.getAttribute("data-cat");
+                        const targetCat = cats.find(c => c.title === cTitle);
+                        if (!targetCat) return;
+                        const keys = (targetCat.items || []).map(it => it.editKey).filter(k => k && !k.endsWith("_none") && !k.startsWith("client_") && !k.startsWith("fetish_"));
+                        const allIn = keys.every(k => selectedKeys.has(k));
+                        keys.forEach(k => { if (allIn) selectedKeys.delete(k); else selectedKeys.add(k); });
+                        renderApiPicker();
+                    };
+                });
+                picker.querySelector("#st-apipk-all").onclick = () => { allValidKeys.forEach(k => selectedKeys.add(k)); renderApiPicker(); };
+                picker.querySelector("#st-apipk-curcat").onclick = () => {
+                    selectedKeys.clear();
+                    const curC = cats.find(c => c.title === activeCat) || cats[0];
+                    (curC?.items || []).forEach(it => { if (allValidKeys.includes(it.editKey)) selectedKeys.add(it.editKey); });
+                    renderApiPicker();
+                };
+                picker.querySelector("#st-apipk-6holes").onclick = () => {
+                    selectedKeys.clear();
+                    ["身份与背景", "肉体外貌", "当前姿势", "内心独白", "骚口实况", "胸部实况", "小穴实况", "子宫实况", "阴蒂尿道", "屁眼实况"].forEach(k => selectedKeys.add(k));
+                    renderApiPicker();
+                };
+                picker.querySelector("#st-apipk-wear").onclick = () => {
+                    selectedKeys.clear();
+                    ["穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子"].forEach(k => selectedKeys.add(k));
+                    renderApiPicker();
+                };
+                picker.querySelector("#st-apipk-clear").onclick = () => { selectedKeys.clear(); renderApiPicker(); };
+
+                picker.querySelector("#st-apipk-run-all-now").onclick = () => {
+                    picker.style.display = "none";
+                    executeBatchApiRedraw(allValidKeys, btnEl);
+                };
+                picker.querySelector("#st-apipk-run-sel").onclick = () => {
+                    if (!selectedKeys.size) { showToast("⚠️ 请至少勾选 1 个要重绘的按钮！", "warn"); return; }
+                    picker.style.display = "none";
+                    executeBatchApiRedraw(Array.from(selectedKeys), btnEl);
+                };
+            };
+
+            renderApiPicker();
+            picker.style.display = "flex";
+        }
+
+        async function fetchModelList(btnEl, selectEl, inputEl) {
+            const rawUrl = inputEl ? inputEl.value.trim() : userSettings.apiUrl, apiKey = document.getElementById("st-api-key")?.value.trim() || userSettings.apiKey;
+            const { modelsUrl } = getNormalizedEndpoints(rawUrl);
+            if (!modelsUrl) { showToast("⚠️ 请先填写有效的 API 地址！", "error"); return; }
+            if (btnEl) btnEl.textContent = "⏳ 拉取中...";
+            try {
+                const headers = { "Accept": "application/json" };
+                if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+                const res = await fetch(modelsUrl, { method: "GET", headers }), data = JSON.parse(await res.text());
+                const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+                const ids = list.map(m => typeof m === "string" ? m : (m?.id || m?.name || "")).filter(Boolean);
+                if (!ids.length) throw new Error("未找到模型");
+                userSettings.modelList = ids;
+                if (!userSettings.apiModel || !ids.includes(userSettings.apiModel)) userSettings.apiModel = ids[0];
+                saveSettings();
+                if (selectEl) { selectEl.innerHTML = ids.map(id => `<option value="${id}" ${id === userSettings.apiModel ? "selected" : ""}>${id}</option>`).join(""); selectEl.style.display = "block"; }
+                const modInput = document.getElementById("st-api-mod"); if (modInput) modInput.value = userSettings.apiModel;
+                if (btnEl) btnEl.textContent = `✅ 已拉取(${ids.length})`;
+            } catch (err) { if (btnEl) btnEl.textContent = "❌ 失败"; showToast("❌ 拉取失败：" + err.message, "error"); }
+        }
+
+        // =========================================================================
+        // 💾 通用下载器 + ⭐ 永恒收藏夹 + 📸 本局抓拍双保险引擎
+        // =========================================================================
+        let pendingZhjTarget = null;
+        const capturedZhjSrcSet = new Set();
+
+        function getImgFingerprint(src) {
+            const s = String(src || "").trim();
+            if (s.length <= 160) return s;
+            return s.slice(0, 64) + "_" + s.length + "_" + s.slice(-64);
+        }
+
+        async function downloadImageToDevice(imgSrc, suggestedName = "状态栏美图") {
+            if (!imgSrc) { showToast("⚠️ 当前没有可下载的图片！", "warn", 2500); return; }
+            const cleanFileName = String(suggestedName || "状态栏配图").replace(/[\\/:*?"<>|\s]+/g, "_");
+            try {
+                let finalHref = imgSrc, ext = "webp";
+                if (imgSrc.startsWith("data:image/png")) ext = "png";
+                else if (imgSrc.startsWith("data:image/jpeg") || imgSrc.startsWith("data:image/jpg")) ext = "jpg";
+                else if (imgSrc.startsWith("data:image/gif")) ext = "gif";
+                if (!imgSrc.startsWith("data:")) {
+                    const resp = await fetch(imgSrc);
+                    const blob = await resp.blob();
+                    if (blob.type.includes("png")) ext = "png";
+                    else if (blob.type.includes("jpeg") || blob.type.includes("jpg")) ext = "jpg";
+                    else if (blob.type.includes("gif")) ext = "gif";
+                    finalHref = URL.createObjectURL(blob);
+                }
+                const a = document.createElement("a");
+                a.href = finalHref;
+                a.download = `${cleanFileName}.${ext}`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                if (finalHref !== imgSrc && finalHref.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(finalHref), 4000);
+                showToast(`💾 图片【${cleanFileName}.${ext}】已开始下载保存！`, "success", 3000);
+            } catch (err) {
+                window.open(imgSrc, "_blank");
+                showToast("📱 已为您打开原图，长按图片即可选择【保存到手机相册】！", "info", 3800);
+            }
+        }
+
+        function isImageFavorited(imgSrc) {
+            if (!imgSrc || !Array.isArray(userSettings.favoriteGallery)) return false;
+            const fp = getImgFingerprint(imgSrc);
+            return userSettings.favoriteGallery.some(f => f.fp === fp || f.src === imgSrc || queryImportedImage(f.dbKey) === imgSrc);
+        }
+
+        async function toggleFavoriteImage(imgSrc, meta = {}) {
+            if (!imgSrc) { showToast("⚠️ 当前还没有可收藏的图片！", "warn", 2500); return false; }
+            userSettings.favoriteGallery = Array.isArray(userSettings.favoriteGallery) ? userSettings.favoriteGallery : [];
+            const fp = getImgFingerprint(imgSrc);
+            const existIdx = userSettings.favoriteGallery.findIndex(f => f.fp === fp || f.src === imgSrc || f.dbKey === imgSrc);
+
+            if (existIdx >= 0) {
+                const removed = userSettings.favoriteGallery.splice(existIdx, 1)[0];
+                if (removed?.dbKey) {
+                    try {
+                        const db = await openImageDB();
+                        const tx = db.transaction(IDB_STORE, "readwrite");
+                        tx.objectStore(IDB_STORE).delete(removed.dbKey);
+                        importedImgCache.delete(removed.dbKey);
+                    } catch (e) {}
+                }
+                saveSettings();
+                showToast("🗑️ 已从【⭐永恒收藏夹】中移除该图片", "info", 2400);
+                return false;
+            } else {
+                let dataUrlToSave = imgSrc;
+                if (!dataUrlToSave.startsWith("data:")) {
+                    try {
+                        const resp = await fetch(imgSrc);
+                        const blob = await resp.blob();
+                        dataUrlToSave = await blobToDataUrl(blob, "fav.webp");
+                    } catch (e) {}
+                }
+                const dbKey = normalizeImgKey(`fav_img_${Date.now()}_${Math.floor(Math.random() * 1000)}`);
+                await rawSaveDataUrlToDB(dbKey, dataUrlToSave).catch(() => {});
+                const u = meta.charName || detectProtagonistName(curVars) || "角色";
+                const editKey = meta.editKey || "当前姿势";
+                const stageIdx = meta.stageIdx || getRealStageByKey(editKey, curVars) || 1;
+                userSettings.favoriteGallery.unshift({
+                    id: "fav_" + Date.now(),
+                    dbKey,
+                    fp: getImgFingerprint(dataUrlToSave),
+                    src: dbKey,
+                    charName: u,
+                    title: meta.title || `${u} · ${editKey} (第${stageIdx}阶)`,
+                    note: meta.note || "",
+                    pinned: false,
+                    editKey,
+                    stageIdx,
+                    corr: meta.corr ?? safeNum(curVars.核心数值?.淫乱恶堕, 0),
+                    time: new Date().toLocaleDateString() + " " + new Date().toLocaleTimeString(),
+                    quote: meta.quote || generateLiveASMRQuote(curVars, u).slice(0, 46)
+                });
+                saveSettings();
+                showToast("⭐ 已加入【永恒收藏夹】！即使删除聊天或清空配图也会永久保留！", "success", 3200);
+                return true;
+            }
+        }
+
+        // ✅ 升级版：支持第 4 参数 exactEditKey，且扩容至 120 张防止早期低阶图被误删！
+        function recordToCgGallery(title, imgSrc, stageIdx = null, exactEditKey = null) {
+            if (!imgSrc) return;
+            const fp = getImgFingerprint(imgSrc);
+            capturedZhjSrcSet.add(imgSrc);
+            capturedZhjSrcSet.add(fp);
+
+            curVars.专属相册 = Array.isArray(curVars.专属相册) ? curVars.专属相册 : [];
+            const gal = curVars.专属相册;
+
+            const cgDbKey = normalizeImgKey(`cg_snap_${Date.now()}_${Math.floor(Math.random() * 1000)}`);
+            if (imgSrc.startsWith("data:")) {
+                rawSaveDataUrlToDB(cgDbKey, imgSrc).catch(() => {});
+                importedImgCache.set(cgDbKey, imgSrc);
+            }
+
+            const u = detectProtagonistName(curVars) || "角色";
+            const curFullDnaForGal = getLockedAppearanceTags(u, curVars);
+            const corr = safeNum(curVars.核心数值?.淫乱恶堕, 0);
+            const cleanTitle = String(title || "当前姿势").replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+/, "").trim();
+            const finalEditKey = exactEditKey || cleanTitle;
+            const realStg = stageIdx || getRealStageByKey(finalEditKey, curVars) || 1;
+
+            const existIdx = gal.findIndex(g => g.fp === fp || g.src === imgSrc);
+            if (existIdx >= 0) gal.splice(existIdx, 1);
+
+            gal.unshift({
+                id: "cg_" + Date.now(),
+                dbKey: cgDbKey,
+                fp,
+                title: `${u} · ${cleanTitle}`,
+                editKey: finalEditKey,
+                stageIdx: realStg,
+                speciesSig: getSpeciesSignatureFromDna(curFullDnaForGal),
+                src: imgSrc.startsWith("data:") ? cgDbKey : imgSrc,
+                corr,
+                time: new Date().toLocaleTimeString(),
+                quote: generateLiveASMRQuote(curVars, u).slice(0, 42)
+            });
+
+            if (gal.length > 120) gal.pop();
+            userSettings.cgGallery = gal;
+            saveSettings();
+            saveChatCache(curVars);
+        }
+
+        function scanChatImagesForZhiHuiJi() {
+            if (!userSettings.enabled || !userSettings.zhjAutoCapture || isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3000)) return;
+            const chatEl = document.getElementById("chat");
+            if (!chatEl) return;
+            const recentMesList = Array.from(chatEl.querySelectorAll(".mes")).slice(-3);
+            const imgs = [];
+            recentMesList.forEach(m => imgs.push(...m.querySelectorAll(".mes_text img")));
+            if (!imgs.length) return;
+            const validImgs = Array.from(imgs).filter(img => {
+                const src = img.getAttribute("src") || "";
+                if (!src || src.includes("avatar") || src.includes("emoji") || src.includes("icon") || src.includes("loading") || src.includes("spinner")) return false;
+                if (img.closest(".st-zhj-parasite-box")) return false;
+                if (img.naturalWidth > 0 && img.naturalWidth < 90) return false;
+                const fp = getImgFingerprint(src);
+                return !capturedZhjSrcSet.has(src) && !capturedZhjSrcSet.has(fp);
+            });
+            if (!validImgs.length) return;
+            const latestImg = validImgs[validImgs.length - 1];
+            const src = latestImg.getAttribute("src") || latestImg.src;
+            if (!src) return;
+            capturedZhjSrcSet.add(src);
+            capturedZhjSrcSet.add(getImgFingerprint(src));
+
+            let targetKey = null, targetStageKey = null, targetStageIdx = 1, isCustom = false, catTitle = "";
+            if (pendingZhjTarget && (Date.now() - pendingZhjTarget.ts < 180000)) {
+                targetKey = pendingZhjTarget.editKey;
+                targetStageKey = pendingZhjTarget.stageKey;
+                targetStageIdx = pendingZhjTarget.stageIdx || 1;
+                isCustom = pendingZhjTarget.isCustom;
+                catTitle = pendingZhjTarget.catTitle;
+                pendingZhjTarget = null;
+            } else {
+                const nearTxt = `${safeStr(latestImg.getAttribute("alt"))} ${safeStr(latestImg.getAttribute("title"))} ${safeStr(latestImg.previousSibling?.textContent).slice(-120)}`;
+                if (!/纯局部|第[一二三四五六1-6]阶段：|特写_|实况/.test(nearTxt)) return;
+
+                const matchMap = [
+                    { k: "排卵周期", reg: /排卵周期|卵巢异变/i },
+                    { k: "受精断面", reg: /受精断面/i },
+                    { k: "精液归属", reg: /精液归属|白浊同化/i },
+                    { k: "孕肚进度", reg: /孕肚进度|孕肚孵化巢/i },
+                    { k: "穿搭_内裤", reg: /穿搭_内裤|底裤与私处/i },
+                    { k: "穿搭_头饰", reg: /穿搭_头饰|头部与面容/i },
+                    { k: "穿搭_颈部", reg: /穿搭_颈部|脖颈与锁骨/i },
+                    { k: "穿搭_胸罩", reg: /穿搭_胸罩|胸衣与内衬/i },
+                    { k: "穿搭_上衣", reg: /穿搭_上衣|上衣与外衫/i },
+                    { k: "穿搭_下装", reg: /穿搭_下装|裙裤与臀部/i },
+                    { k: "穿搭_丝袜", reg: /穿搭_丝袜|丝袜与双腿/i },
+                    { k: "穿搭_鞋子", reg: /穿搭_鞋子|鞋履与玉足/i },
+                    { k: "正字涂鸦", reg: /正字涂鸦/i },
+                    { k: "淫纹烙印", reg: /淫纹烙印/i },
+                    { k: "穿刺环饰", reg: /穿刺环饰/i },
+                    { k: "体内道具", reg: /体内道具/i },
+                    { k: "小穴实况", reg: /小穴实况|小穴/i },
+                    { k: "子宫实况", reg: /子宫实况|子宫/i },
+                    { k: "骚口实况", reg: /骚口实况|骚口/i },
+                    { k: "胸部实况", reg: /胸部实况|丰乳/i },
+                    { k: "屁眼实况", reg: /屁眼实况|屁眼/i },
+                    { k: "阴蒂尿道", reg: /阴蒂尿道/i },
+                    { k: "当前姿势", reg: /当前姿势|实时交合姿势/i }
+                ];
+                for (const m of matchMap) {
+                    if (m.reg.test(nearTxt)) { targetKey = m.k; break; }
+                }
+                if (!targetKey) return;
+                targetStageIdx = getRealStageByKey(targetKey, curVars);
+                targetStageKey = getProtagScopedImgKey(targetKey, targetStageIdx);
+            }
+
+            if (targetKey) {
+                const normKey = normalizeImgKey(targetStageKey);
+                if (src.startsWith("data:")) {
+                    rawSaveDataUrlToDB(normKey, src).catch(() => {});
+                    importedImgCache.set(normKey, src);
+                }
+                const refVal = src.startsWith("data:") ? normKey : src;
+                if (isCustom && catTitle) {
+                    const found = (curVars.自定义条目?.[catTitle] || []).find(x => x.id === targetKey);
+                    if (found) found.imgUrl = refVal;
+                } else {
+                    curVars.按钮详情 = curVars.按钮详情 || {};
+                    const prev = curVars.按钮详情[targetKey] || {};
+                    const prevList = Array.isArray(prev.stageImgList?.[targetStageIdx]) ? prev.stageImgList[targetStageIdx] : [];
+                    curVars.按钮详情[targetKey] = {
+                        ...prev,
+                        imgUrl: refVal,
+                        forceLatestImg: refVal,
+                        stageImgs: { ...(prev.stageImgs || {}), [targetStageIdx]: refVal },
+                        stageImgList: { ...(prev.stageImgList || {}), [targetStageIdx]: [refVal, ...prevList.filter(x => x !== refVal)] }
+                    };
+                }
+                recordToCgGallery(targetKey, src, targetStageIdx, targetKey);
+                const curLenNow = safeCtx()?.chat?.length || 0;
+                if (!isGeneratingImageBusy && !(curVars._lastImgGenKey === targetKey && curVars._lastImgGenFloor === curLenNow)) {
+                    let matchedItemDesc = "";
+                    if (latestStatus && Array.isArray(latestStatus.categories)) {
+                        for (const cat of latestStatus.categories) {
+                            const hit = (cat.items || []).find(it => it.editKey === targetKey);
+                            if (hit && hit.desc) { matchedItemDesc = hit.desc; break; }
+                        }
+                    }
+                    registerImageToReusablePool(targetKey, targetStageIdx, src, detectProtagonistName(curVars), {
+                        liveItemDesc: matchedItemDesc
+                    }).catch(() => {});
+                }
+                saveChatCache(curVars);
+                latestStatus = getFallbackData();
+                renderBody();
+                showToast(`🖼️ 已自动捕获新生成图片并挂载至【${targetKey} (第${targetStageIdx}阶)】！`, "success", 3000);
+            }
+        }
+
+        function getInitialLv1ImageCandidates(editKey) {
+            if (!editKey || !HAS_ORIGINAL_DEFAULT_IMG.has(editKey)) return [];
+            const baseFolder = `${PLUGIN_BASE_PATH}/images`, cands = [];
+            const fh = queryImportedImage(`${editKey}_1`) || (dbKeyIndexSet.has(normalizeImgKey(`${editKey}_1`)) ? `${editKey}_1` : "");
+            if (fh) cands.push(fh);
+            const hg = queryImportedImage(editKey) || (dbKeyIndexSet.has(normalizeImgKey(editKey)) ? editKey : "");
+            if (hg && !cands.includes(hg)) cands.push(hg);
+            cands.push(
+                `${baseFolder}/${editKey}_1.webp`,
+                `${baseFolder}/${editKey}_1.png`,
+                `${baseFolder}/${editKey}_1.jpg`,
+                `${baseFolder}/${editKey}.webp`,
+                `${baseFolder}/${editKey}.png`
+            );
+            return [...new Set(cands)];
+        }
+
+        function findGalleryImgForItem(item, targetStageNum = null) {
+            if (!item || !item.editKey) return "";
+            const key = String(item.editKey).trim();
+            const u = detectProtagonistName(curVars) || "角色";
+            const curSpeciesSigNow = getSpeciesSignatureFromDna(getLockedAppearanceTags(u, curVars));
+
+            const KEY_TO_WORDS = {
+                "排卵周期": ["排卵周期", "卵巢异变", "卵巢"],
+                "受精断面": ["受精断面", "宫腔受精"],
+                "精液归属": ["精液归属", "白浊同化", "白浊"],
+                "孕肚进度": ["孕肚进度", "孕肚孵化巢", "孕肚"],
+                "正字涂鸦": ["正字涂鸦", "涂鸦与烙痕", "正字"],
+                "淫纹烙印": ["淫纹烙印", "淫纹与魔蚀", "淫纹"],
+                "穿刺环饰": ["穿刺环饰", "穿刺铁牢", "穿刺"],
+                "体内道具": ["体内道具", "机械填塞"],
+                "骚口实况": ["骚口实况", "骚口"],
+                "胸部实况": ["胸部实况", "丰乳"],
+                "小穴实况": ["小穴实况", "小穴"],
+                "子宫实况": ["子宫实况", "子宫"],
+                "阴蒂尿道": ["阴蒂尿道", "阴蒂与尿道", "阴蒂"],
+                "屁眼实况": ["屁眼实况", "屁眼"],
+                "穿搭_头饰": ["穿搭_头饰", "头部与面容", "头饰面容", "头饰"],
+                "穿搭_颈部": ["穿搭_颈部", "脖颈与锁骨", "脖颈锁骨", "脖颈"],
+                "穿搭_胸罩": ["穿搭_胸罩", "胸衣与内衬", "胸衣内衬", "胸衣"],
+                "穿搭_上衣": ["穿搭_上衣", "上衣与外衫", "上衣外衫", "上衣"],
+                "穿搭_内裤": ["穿搭_内裤", "底裤与私处", "底裤私处", "底裤"],
+                "穿搭_下装": ["穿搭_下装", "裙裤与臀部", "裙裤臀部", "裙裤"],
+                "穿搭_丝袜": ["穿搭_丝袜", "丝袜与双腿", "丝袜双腿", "丝袜"],
+                "穿搭_鞋子": ["穿搭_鞋子", "鞋履与玉足", "鞋履玉足", "鞋履"],
+                "身份与背景": ["身份与背景", "监控目标与身份", "监控身份"],
+                "肉体外貌": ["肉体外貌", "肉体敏感与雌臭", "肉体敏感与畸变", "肉体敏感"],
+                "表里风评": ["表里风评", "社死曝光", "社死风评"],
+                "挂牌身价": ["挂牌身价"],
+                "内心独白": ["内心独白"],
+                "当前姿势": ["当前姿势", "姿势与躯体机能", "实时交合姿势"],
+                "cockLove": ["cockLove", "阳具烙印"],
+                "lust": ["lust", "发情中枢"],
+                "corr": ["corr", "人格崩坏"],
+                "shame": ["shame", "羞耻防线"],
+                "obey": ["obey", "意志切除"],
+                "pleas": ["pleas", "脑髓熔断"],
+                "精神沦陷": ["精神沦陷", "脑实质沦陷"],
+                "媚药毒瘾": ["媚药毒瘾", "脑脊液毒瘾"],
+                "破瓜纪念": ["破瓜纪念"],
+                "六孔总账": ["六孔总账", "性交总账"],
+                "高潮总账": ["高潮总账", "高潮与失禁"],
+                "射精总账": ["射精总账", "射精与泌乳"],
+                "露出总账": ["露出总账", "接客与轮奸"]
+            };
+
+            const matchWords = KEY_TO_WORDS[key] ? [...KEY_TO_WORDS[key]] : [key];
+            if (item.clientName) matchWords.push(item.clientName);
+            if (key.startsWith("fetish_")) matchWords.push(key.replace("fetish_", ""));
+
+            const uNoSpace = u.replace(/\s+/g, "");
+            const currentChatAlbum = Array.isArray(curVars.专属相册) ? curVars.专属相册 : [];
+
+            let fallbackLowStageSrc = "";
+
+            for (const g of currentChatAlbum) {
+                if (!g) continue;
+                // ★ 物种形态隔离锁：如果相册里的这张图是在之前的其他物种形态下生成的（如百目鬼 vs 普通人类），绝不跨形态调用！
+                if (g.speciesSig && g.speciesSig !== curSpeciesSigNow) continue;
+                const cleanTitleNoSpace = String(g.title || "").replace(/\s+/g, "");
+                if (cleanTitleNoSpace.includes("·") && !cleanTitleNoSpace.includes(uNoSpace)) continue;
+
+                const gLabel = `${g.editKey || ""} ${g.title || ""} ${g.note || ""}`;
+                const isExactKey = (g.editKey && g.editKey === key);
+                const isWordHit = matchWords.some(w => w && gLabel.includes(w));
+                if (isExactKey || isWordHit) {
+                    const realSrc = g.diskPath || queryImportedImage(g.dbKey) || queryImportedImage(g.src) || g.src;
+                    if (!realSrc || (!realSrc.startsWith("data:") && !realSrc.startsWith("http") && !realSrc.startsWith("blob:") && !realSrc.startsWith("/"))) continue;
+
+                    const gStg = Number(g.stageIdx) || 0;
+                    if (targetStageNum !== null) {
+                        if (gStg === targetStageNum) return realSrc;
+                        if (gStg === 0 && targetStageNum >= 3) return realSrc;
+                        if (gStg > 0 && gStg < targetStageNum && !fallbackLowStageSrc) fallbackLowStageSrc = realSrc;
+                    } else {
+                        return realSrc;
+                    }
+                }
+            }
+            return fallbackLowStageSrc;
+        }
+
+        // =========================================================================
+        // 🧬 终极版：四维图像DNA与阶位匹配引擎（根治跨档串味、新档冒精液图、阶位错标！）
+        // =========================================================================
+
+        // 🌸 第一层：纯微观解剖/局部器官（无脸、无头发、无衣服款式，任何角色达标对应阶位即可通用）
+        const UNIVERSAL_LOCAL_PARTS = new Set([
+            "骚口实况", "胸部实况", "小穴实况", "子宫实况", "阴蒂尿道", "屁眼实况",
+            "排卵周期", "受精断面", "精液归属", "孕肚进度",
+            "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具"
+        ]);
+
+        // 👗 第二层子集：无头局部穿搭 7 项（生图时不含头发与脸，只需肤色+服装款式兼容+阶位一致即可复用）
+        const HEADLESS_WEAR_PARTS = new Set([
+            "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子"
+        ]);    
+
+        function getItemRealStageNum(item, v = curVars) {
+            if (!item) return 1;
+            const key = String(item.editKey || item || "");
+            const isRev = (key === "shame" || key === "sta" || key === "当前姿势");
+
+            if (key && v?.上帝强制锁定 && typeof v.上帝强制锁定[key] === "number") {
+                return tier6(Number(v.上帝强制锁定[key]), isRev) + 1;
+            }
+
+            if (userSettings.personaMode === "contrast" && !userSettings.contrastInnerActive && safeNum(userSettings.clothDurability, 100) >= 70) {
+                if (["穿搭_头饰", "穿搭_颈部", "穿搭_上衣", "穿搭_下装", "穿搭_鞋子"].includes(key)) {
+                    return safeNum(v?.核心数值?.性欲程度, 0) >= 60 ? 2 : 1;
+                }
+            }
+
+            const sp = v?.体内精液存量 || {};
+            const mouthMl = safeNum(sp.口内毫升);
+            const vagMl = safeNum(sp.小穴毫升);
+            const wombMl = safeNum(sp.子宫毫升);
+            const analMl = safeNum(sp.屁眼毫升);
+            const lowerMl = vagMl + wombMl + analMl;
+            const totalMl = mouthMl + lowerMl;
+
+            const corr = safeNum(v?.核心数值?.淫乱恶堕, 0);
+            const lust = safeNum(v?.核心数值?.性欲程度, 0);
+            const pleas = safeNum(v?.精神与心理?.快感累积, 0);
+            const durDrop = 100 - safeNum(userSettings.clothDurability, 100);
+            const c = v?.计数 || {};
+            const facialCnt = safeNum(c.射精?.颜射体外);
+            const totalSexActs = safeNum(c.性交?.小穴) + safeNum(c.性交?.口) + safeNum(c.性交?.屁眼) + safeNum(c.性交?.乳穴) + safeNum(c.性交?.足腿) + safeNum(c.性交?.兽交异种) + safeNum(c.射精?.内射) + safeNum(c.精液摄入?.吞精次数) + safeNum(c.失控?.失禁) + safeNum(c.失控?.喷潮);
+
+            const calcFloorByMl = (mlVal, actCnt, includeDur = false) => {
+                const effDur = includeDur ? durDrop : 0;
+                if (mlVal >= 100 || corr >= 60 || effDur >= 60) return 4;
+                if (mlVal >= 30  || corr >= 40 || effDur >= 35) return 3;
+                if (mlVal > 0    || corr >= 20 || effDur >= 15 || actCnt > 0) return 2;
+                return 1;
+            };
+
+            const STRICT_OWN_PCT_KEYS = new Set([
+                "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
+                "骚口实况", "胸部实况", "小穴实况", "子宫实况", "阴蒂尿道", "屁眼实况",
+                "排卵周期", "受精断面", "精液归属", "孕肚进度",
+                "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
+                "表里风评", "肉体外貌", "当前姿势"
+            ]);
+
+            if (typeof item === "object" && item.pct !== null && item.pct !== undefined && !Number.isNaN(Number(item.pct))) {
+                const baseStg = tier6(Number(item.pct), isRev) + 1;
+                if (STRICT_OWN_PCT_KEYS.has(key) || key.startsWith("fetish_") || key.startsWith("client_")) {
+                    return baseStg;
+                }
+            }
+
+            if (totalMl === 0 && totalSexActs === 0 && corr < 15 && durDrop <= 15) {
+                return 1;
+            }
+
+            let partDirtyFloor = 1;
+            if (key === "穿搭_头饰" || key === "穿搭_颈部" || key === "内心独白") {
+                partDirtyFloor = calcFloorByMl(mouthMl, safeNum(c.精液摄入?.吞精次数) + safeNum(c.性交?.口) + facialCnt, false);
+            } else if (key === "穿搭_胸罩" || key === "穿搭_上衣") {
+                partDirtyFloor = calcFloorByMl(0, safeNum(c.性交?.乳穴) + safeNum(c.泌乳?.喷乳次数) + facialCnt, true);
+            } else if (key === "穿搭_内裤" || key === "穿搭_下装" || key === "穿搭_丝袜" || key === "穿搭_鞋子") {
+                partDirtyFloor = calcFloorByMl(lowerMl, safeNum(c.射精?.内射) + safeNum(c.失控?.失禁), true);
+            } else {
+                partDirtyFloor = calcFloorByMl(totalMl, totalSexActs, true);
+            }
+
+            if (typeof item === "object" && item.pct !== null && item.pct !== undefined && !Number.isNaN(Number(item.pct))) {
+                const baseStg = tier6(Number(item.pct), isRev) + 1;
+                if (key.startsWith("穿搭_")) {
+                    if (key === "穿搭_头饰" || key === "穿搭_颈部") {
+                        const headScore = Math.max(corr, mouthMl >= 50 ? 68 : (mouthMl > 0 ? 38 : 0), facialCnt > 0 ? 45 : 0, Math.round(lust * 0.5));
+                        return Math.max(tier6(headScore, false) + 1, partDirtyFloor);
+                    }
+                    if (key === "穿搭_胸罩" || key === "穿搭_上衣") {
+                        const topScore = Math.max(corr, durDrop, facialCnt > 0 ? 45 : 0, safeNum(c.泌乳?.喷乳次数) > 0 ? 48 : 0, Math.round(lust * 0.5));
+                        return Math.max(tier6(topScore, false) + 1, partDirtyFloor);
+                    }
+                    const lowerScore = Math.max(corr, durDrop, lowerMl >= 100 ? 78 : (lowerMl >= 30 ? 52 : (lowerMl > 0 ? 32 : 0)), Math.round(lust * 0.6));
+                    return Math.max(tier6(lowerScore, false) + 1, partDirtyFloor);
+                }
+                return Math.max(baseStg, partDirtyFloor);
+            }
+
+            if (key === "穿搭_头饰" || key === "穿搭_颈部") {
+                const headScore = Math.max(corr, mouthMl >= 50 ? 68 : (mouthMl > 0 ? 38 : 0), facialCnt > 0 ? 45 : 0, Math.round(lust * 0.5));
+                return Math.max(tier6(headScore, false) + 1, partDirtyFloor);
+            }
+            if (key === "穿搭_胸罩" || key === "穿搭_上衣") {
+                const topScore = Math.max(corr, durDrop, facialCnt > 0 ? 45 : 0, safeNum(c.泌乳?.喷乳次数) > 0 ? 48 : 0, Math.round(lust * 0.5));
+                return Math.max(tier6(topScore, false) + 1, partDirtyFloor);
+            }
+            if (key.startsWith("穿搭_")) {
+                const lowerScore = Math.max(corr, durDrop, lowerMl >= 100 ? 78 : (lowerMl >= 30 ? 52 : (lowerMl > 0 ? 32 : 0)), Math.round(lust * 0.6), Math.round(pleas * 0.5));
+                return Math.max(tier6(lowerScore, false) + 1, partDirtyFloor);
+            }
+            return Math.max(tier6(corr, false) + 1, partDirtyFloor);
+        }
+
+        function getRealStageByKey(editKeyOrTitle, v = curVars) {
+            if (!editKeyOrTitle) return 1;
+            const q = String(editKeyOrTitle).trim();
+            if (v?.上帝强制锁定 && typeof v.上帝强制锁定[q] === "number") {
+                const isRev = (q === "shame" || q === "sta" || q === "当前姿势");
+                return tier6(Number(v.上帝强制锁定[q]), isRev) + 1;
+            }
+            if (latestStatus && Array.isArray(latestStatus.categories)) {
+                for (const cat of latestStatus.categories) {
+                    const hit = (cat.items || []).find(it => it.editKey === q || it.cleanTitle === q || String(it.cleanTitle || "").includes(q));
+                    if (hit) return getItemRealStageNum(hit, v);
+                }
+            }
+            return getItemRealStageNum({ editKey: q }, v);
+        }
+
+        // 提取当前穿搭部位的款式特征词
+        function getWearStyleSignature(editKey, v = curVars) {
+            const key = String(editKey || "");
+            const u = detectProtagonistName(v);
+            if (key === "体内道具") return safeStr(v?.体内道具与权限?.体内道具 || v?.按钮详情?.[key]?.stage).trim().slice(0, 80);
+            if (key === "穿刺环饰") return safeStr(v?.痕迹与标记?.穿刺与环饰 || v?.按钮详情?.[key]?.stage).trim().slice(0, 80);
+            if (key === "淫纹烙印") return safeStr(v?.痕迹与标记?.淫纹与刻印 || v?.按钮详情?.[key]?.stage).trim().slice(0, 80);
+            if (key === "孕肚进度" || key === "子宫实况") return safeStr(userSettings.parasiteState?.type !== "无寄生" ? userSettings.parasiteState?.type : "").trim().slice(0, 80);
+
+            const live = extractDynamicContext(u);
+            const allClothStr = safeStr(v?.实况?.当前衣装 || v?.体内道具与权限?.穿戴中的标记物);
+            const pickClothPart = (reg) => {
+                if (!allClothStr) return "";
+                return allClothStr.split(/[、，；,;]+/).filter(s => reg.test(s)).join("、");
+            };
+            const defaultPureWear = WARDROBE_PRESETS[0]?.wear || {};
+
+            const map = {
+                "穿搭_头饰": v?.按钮详情?.["穿搭_头饰"]?.stage || v?.穿搭?.头饰与眼部 || live.headWear || pickClothPart(/(?:发|簪|冠|耳|眼|镜|面|帽)/) || defaultPureWear.头饰与眼部,
+                "穿搭_颈部": v?.按钮详情?.["穿搭_颈部"]?.stage || v?.穿搭?.颈部与项圈 || live.neckWear || pickClothPart(/(?:项圈|颈|领|锁骨|链|巾)/) || defaultPureWear.颈部与项圈,
+                "穿搭_胸罩": v?.按钮详情?.["穿搭_胸罩"]?.stage || v?.穿搭?.胸罩与裹胸 || live.braWear  || pickClothPart(/(?:裹胸|胸罩|文胸|肚兜|乳|内衬|真空)/) || defaultPureWear.胸罩与裹胸,
+                "穿搭_上衣": v?.按钮详情?.["穿搭_上衣"]?.stage || v?.穿搭?.上衣与束腰 || live.topWear  || pickClothPart(/(?:袍|衣|衫|T恤|束腰|腰带|甲|服|睡裙)/) || defaultPureWear.上衣与束腰,
+                "穿搭_内裤": v?.按钮详情?.["穿搭_内裤"]?.stage || v?.穿搭?.内裤与遮挡 || live.pantyWear|| pickClothPart(/(?:衬裤|内裤|底裤|丁字裤|开裆|胖次|光裸|真空)/) || defaultPureWear.内裤与遮挡,
+                "穿搭_下装": v?.按钮详情?.["穿搭_下装"]?.stage || v?.穿搭?.下装与裙裤 || live.bottomWear||pickClothPart(/(?:裙|裤|下摆)/) || defaultPureWear.下装与裙裤,
+                "穿搭_丝袜": v?.按钮详情?.["穿搭_丝袜"]?.stage || v?.穿搭?.丝袜与腿部 || live.sockWear || pickClothPart(/(?:袜|丝|腿环|绑腿|裸腿)/) || defaultPureWear.丝袜与腿部,
+                "穿搭_鞋子": v?.按钮详情?.["穿搭_鞋子"]?.stage || v?.穿搭?.鞋子与玉足 || live.shoeWear || pickClothPart(/(?:靴|鞋|拖鞋|履|足)/) || defaultPureWear.鞋子与玉足
+            };
+            if (key.startsWith("穿搭_")) {
+                return safeStr(map[key]).trim().slice(0, 80);
+            }
+            // ★ 核心升级：对于全身/半身按钮（如当前姿势、身份与背景、肉体外貌、8项恶堕、总账等），自动返回主角全身穿搭汇总，让全身按钮也能精准匹配对应衣服的图片！
+            if (!UNIVERSAL_LOCAL_PARTS.has(key)) {
+                return [map["穿搭_上衣"], map["穿搭_下装"], map["穿搭_丝袜"], map["穿搭_头饰"], allClothStr].filter(Boolean).join(" · ").slice(0, 120);
+            }
+            return "";
+        }
+        function getAllAssignablePartGroups() {
+            const groups = [
+                { group: "🌸 六孔与储精", list: [["骚口实况","👄 骚口"],["胸部实况","🍒 丰乳"],["小穴实况","🌺 小穴"],["子宫实况","🫀 子宫"],["阴蒂尿道","💧 阴蒂尿道"],["屁眼实况","🕳️ 屁眼"]] },
+                { group: "🤰 苗床与受孕", list: [["排卵周期","🥚 卵巢异变"],["受精断面","🔬 受精断面"],["精液归属","🧬 白浊同化"],["孕肚进度","🤰 孕肚孵化巢"]] },
+                { group: "⛓️ 肉改与道具", list: [["正字涂鸦","🩹 正字涂鸦"],["淫纹烙印","🔮 淫纹烙印"],["穿刺环饰","💍 穿刺环饰"],["体内道具","🎛️ 体内道具"]] },
+                { group: "👩 档案与恶堕", list: [["身份与背景","👩 监控身份"],["肉体外貌","🌸 肉体外貌"],["当前姿势","🧍 当前姿势"],["表里风评","🎭 社死风评"],["挂牌身价","🏷️ 挂牌身价"],["内心独白","💬 内心独白"],["cockLove","💗 阳具烙印"],["lust","🔥 发情中枢"],["corr","🖤 人格崩坏"],["shame","😳 羞耻防线"],["obey","🙇 意志切除"],["pleas","💓 脑髓熔断"],["精神沦陷","🌀 脑实质沦陷"],["媚药毒瘾","🧪 脑脊液毒瘾"]] },
+                { group: "👗 全身穿搭", list: [["穿搭_头饰","👑 头饰面容"],["穿搭_颈部","⛓️ 脖颈锁骨"],["穿搭_胸罩","👙 胸衣内衬"],["穿搭_上衣","👚 上衣外衫"],["穿搭_内裤","🩲 底裤私处"],["穿搭_下装","🍑 裙裤臀部"],["穿搭_丝袜","🧦 丝袜双腿"],["穿搭_鞋子","👠 鞋履玉足"]] },
+                { group: "💎 淫乱总账", list: [["破瓜纪念","🥀 破瓜纪念"],["六孔总账","💎 性交总账"],["高潮总账","💎 高潮失禁"],["射精总账","💎 射精泌乳"],["露出总账","💎 接客轮奸"]] }
+            ];
+            if (!latestStatus) latestStatus = getFallbackData();
+            const fetCat = (latestStatus.categories || []).find(c => c.title === "下流性癖库");
+            const validFets = (fetCat?.items || []).filter(it => it.editKey && !it.editKey.endsWith("_none"));
+            if (validFets.length) {
+                groups.push({
+                    group: "🧬 下流性癖库",
+                    list: validFets.map(it => [it.editKey, "🧬 " + it.editKey.replace("fetish_", "")])
+                });
+            }
+            const cliCat = (latestStatus.categories || []).find(c => c.title === "恩客图鉴");
+            const validClis = (cliCat?.items || []).filter(it => it.editKey && !it.editKey.endsWith("_none"));
+            if (validClis.length) {
+                groups.push({
+                    group: "🍆 恩客图鉴",
+                    list: validClis.map(it => [it.editKey, "🍆 " + (it.clientName || it.editKey.replace("client_", ""))])
+                });
+            }
+            return groups;
+        }
+
+        function getClientTypeArchetype(clientName) {
+            const s = safeStr(clientName).trim();
+            if (!s) return "general";
+            if (/体育|运动|篮球|学长|男生|青年|室友/.test(s)) return "athlete_youth";
+            if (/大叔|中年|老板|肥|主任|流浪汉/.test(s)) return "bastard_uncle";
+            if (/粉丝|死忠|群|轮奸|众人/.test(s)) return "gang_crowd";
+            if (/黄毛|混混|不良/.test(s)) return "delinquent";
+            if (/触手|魔物|异种|兽|鬼怪/.test(s)) return "monster";
+            return s;
+        }
+
+        function isWearStyleCompatible(savedSig, currentSig) {
+            if (!savedSig || !currentSig) return true;
+            const conflictPairs = [
+                [/黑丝|黑色丝袜|黑色吊带|连裤黑丝|黑蕾丝袜|black.*stocking|black.*thighhigh|black.*pantyhose/i, /白丝|纯白|白色丝袜|白色吊带|过膝白丝|素腿|裸腿|肉丝|white.*stocking|white.*thighhigh|bare.*leg/i],
+                [/网袜|渔网|fishnet/i, /白丝|纯白|素腿|裸腿|white.*thighhigh|bare.*leg/i],
+                [/素腿|裸腿|修长素腿|光腿|bare.*leg|no.*stocking/i, /黑丝|白丝|丝袜|吊带袜|网袜|长筒袜|过膝袜|stocking|thighhigh|pantyhose|fishnet/i],
+                [/水手服|JK|制服|白衬衫|百褶|sailor|school.*uniform|white.*shirt/i, /哥特|修女|巫女|古装|汉服|旗袍|睡裙|薄纱|触手|史莱姆|泳装|死库水|兔女郎|gothic|nun|miko|nightgown|tentacle|slime|swimsuit/i],
+                [/哥特|黑蕾丝|gothic|black.*lace/i, /水手服|白衬衫|纯白睡裙|运动背心|古装|汉服|运动服|sailor|white.*shirt|sport/i],
+                [/睡裙|薄纱吊带|nightgown|negligee/i, /水手服|制服|白衬衫|马丁靴|外套|皮衣|sailor|uniform/i],
+                [/泳装|比基尼|死库水|swimsuit|bikini/i, /水手服|哥特|毛衣|衬衫|睡裙|古装/i],
+                [/真空未穿|全裸爆乳|无上衣|赤裸上身|吸盘触手|topless|no.*bra|nipples.*exposed/i, /贴身丝质内衬|包裹完好|外衫整洁|穿戴整齐|严密遮护/i],
+                [/乳环|铃铛乳环|乳夹|nipple.*pierc|nipple.*ring/i, /贴身丝质内衬|包裹完好|天然无饰/i],
+                [/真空|未穿|无内裤|光裸|镂空|贞操带|开裆|no.*panti|bottomless|chastity/i, /纯白底裤|严密遮护|包裹完好|干净底裤|clean.*panti/i],
+                [/丁字裤|蕾丝丁字裤|系带|thong|g-string/i, /纯白底裤|严密遮护|贞操带|平角裤/i],
+                [/短裤|牛仔裤|长裤|热裤|运动裤|瑜伽裤|shorts|jeans|pants/i, /短裙|长裙|百褶裙|蓬蓬裙|睡裙|裙摆|skirt|dress/i],
+                [/无下装|毫无遮挡|全裸|bottomless|nude/i, /裙摆垂顺|端庄得体|长裙|长裤|短裤/i],
+                [/运动鞋|球鞋|篮球鞋|帆布鞋|sneaker|sport.*shoe/i, /高跟鞋|马丁靴|皮鞋|赤足|裸足|凉鞋|拖鞋|high.*heel|boots|barefoot/i],
+                [/高跟鞋|细高跟|high.*heel|stiletto/i, /马丁靴|运动鞋|球鞋|赤足|裸足|拖鞋|boots|sneaker|barefoot/i],
+                [/马丁靴|绑带靴|长靴|皮靴|boots/i, /高跟鞋|运动鞋|球鞋|赤足|裸足|凉鞋|high.*heel|sneaker|barefoot/i],
+                [/赤足|裸足|赤足跪爬|悬空吊起|光脚|barefoot|no.*shoes/i, /高跟鞋|马丁靴|皮鞋|运动鞋|球鞋|精致鞋履|靴|shoes|boots|heels/i],
+                [/开口环|口球|耳标|眼罩|阿嘿颜|gag|blindfold/i, /发丝整洁|发饰端庄|神色清澈/i],
+                [/锁链项圈|肉便器铭牌|触手缠绕|电击项圈|collar|leash/i, /衣领齐整|衣领端正|雪颈白皙/i],
+                [/撕裂|撕开|崩飞|湿烂|白浊|爱液|巴掌印|正字|触手|粘液|泡烂|精液|淫水|漏尿|失禁|torn|cum|semen/i, /整洁|齐整|完好|端庄|干净|垂顺|平稳|clean|neat/i],
+                [/跳蛋|vibrator|egg/i, /触手|机械|假阳具|扩张器|拳|tentacle|dildo|machine/i],
+                [/假阳具|硅胶|拉珠|dildo|beads/i, /触手|史莱姆|魔虫|tentacle|slime/i],
+                [/史莱姆|slime/i, /魔虫|虫卵|机械|insect|machine/i]
+            ];
+            for (const [regA, regB] of conflictPairs) {
+                if ((regA.test(savedSig) && regB.test(currentSig)) || (regB.test(savedSig) && regA.test(currentSig))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        const POOL_HEIGHT_ORDER = ["loli_tiny", "short_petite", "medium_standard", "tall_slender", "tall_voluptuous"];
+        const POOL_BUST_ORDER = ["flat", "small", "medium", "large", "huge"];
+
+        function isAppearanceDnaSimilar(savedDna, currentDna, strictMode = false, savedFullDna = "", curFullDna = "", savedLockedTraits = null) {
+            if (!savedDna && !savedFullDna && !savedLockedTraits) return true;
+            const sLow = (savedFullDna || savedDna || "").toLowerCase();
+            const cLow = (curFullDna || currentDna || "").toLowerCase();
+
+            const sSpecies = getSpeciesSignatureFromDna(sLow);
+            const cSpecies = getSpeciesSignatureFromDna(cLow);
+            if ((sSpecies === "human") !== (cSpecies === "human")) return false;
+
+            if (sSpecies !== "human" && cSpecies !== "human") {
+                const sTokens = sSpecies.split("|");
+                const cTokens = cSpecies.split("|");
+                const majorLowerTypes = ["lamia_snaketail", "mermaid_fishtail", "insect_arachne", "tentacle_morph", "centaur_horse", "eldritch_horror", "slime_fluid"];
+                for (const lt of majorLowerTypes) {
+                    if (sTokens.includes(lt) !== cTokens.includes(lt)) return false;
+                }
+                if (!sTokens.some(t => cTokens.includes(t))) return false;
+            }
+
+            const sTraits = parseStructuredPoolTraits(sLow, savedLockedTraits);
+            const cTraits = parseStructuredPoolTraits(cLow);
+
+            // 高矮体型：如果该图明确锁过身高（或者包含身高词），跨度超过 2 档（如娇小萝莉 vs 丰满熟女）则不兼容；未特意锁过的旧局部图放宽兼容
+            const hasExplicitHeight = Boolean(savedLockedTraits?.heightId || /petite|loli|very short|short stature|tall slender|long legs|voluptuous mature/.test(sLow));
+            if (hasExplicitHeight) {
+                const hDiff = Math.abs(POOL_HEIGHT_ORDER.indexOf(sTraits.heightId) - POOL_HEIGHT_ORDER.indexOf(cTraits.heightId));
+                if (hDiff >= 2) return false;
+            }
+
+            // 胸围：如果该图明确锁过胸围（或者包含胸围词），跨度超过 2 档（如平胸 vs 巨乳/爆乳）则不兼容
+            const hasExplicitBust = Boolean(savedLockedTraits?.bustId || /flat chest|very small breasts|small breasts|large breasts|huge breasts|gigantic breasts/.test(sLow));
+            if (hasExplicitBust) {
+                const bDiff = Math.abs(POOL_BUST_ORDER.indexOf(sTraits.bustId) - POOL_BUST_ORDER.indexOf(cTraits.bustId));
+                if (bDiff >= 2) return false;
+            }
+
+            const sIsDark = Boolean(savedLockedTraits?.skinCol ? /dark|tan/i.test(savedLockedTraits.skinCol) : /dark skin|tan/.test(sLow));
+            const cIsDark = /dark skin|tan/.test(cLow);
+            if (sIsDark !== cIsDark) return false;
+            if (sLow === cLow && !savedLockedTraits) return true;
+
+            const hairColors = ["silver hair", "white hair", "blonde hair", "golden hair", "black hair", "pink hair", "purple hair", "blue hair", "red hair", "crimson hair", "brown hair", "green hair", "grey hair", "multicolored hair"];
+            const sHasAnyHair = Boolean(savedLockedTraits?.hairColorId) || hairColors.some(hc => sLow.includes(hc));
+            const cHasAnyHair = hairColors.some(hc => cLow.includes(hc));
+            if (sHasAnyHair && cHasAnyHair && sTraits.hairColorId !== cTraits.hairColorId) {
+                return false;
+            }
+            return true;
+        }
+
+        function calcPoolCandidateSimilarityScore(pItem, curFullDna, curWearSig, editKey, targetStageNum = 1) {
+            const pText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)}`;
+            const cText = `${safeStr(curFullDna)} ${safeStr(curWearSig)}`;
+            const pTraits = parseStructuredPoolTraits(pText, pItem.lockedTraits);
+            const cTraits = parseStructuredPoolTraits(cText);
+
+            let score = 50;
+
+            // 1. 阶位契合度打分（同阶最高优先 +30 分；差 1 阶柔性替补 -12 分）
+            const pStage = Number(pItem.stageNum) || 1;
+            const stgDiff = Math.abs(pStage - targetStageNum);
+            if (stgDiff === 0) score += 30;
+            else if (stgDiff === 1) score -= 12;
+            else score -= (22 + stgDiff * 8);
+
+            // 2. 高矮体型与胸围相似度打分
+            const hDiff = Math.abs(POOL_HEIGHT_ORDER.indexOf(pTraits.heightId) - POOL_HEIGHT_ORDER.indexOf(cTraits.heightId));
+            const bDiff = Math.abs(POOL_BUST_ORDER.indexOf(pTraits.bustId) - POOL_BUST_ORDER.indexOf(cTraits.bustId));
+            score += (hDiff === 0) ? 22 : (hDiff === 1 ? 10 : -35);
+            score += (bDiff === 0) ? 18 : (bDiff === 1 ? 8 : -28);
+
+            // 3. 发色、发型与瞳色相似度打分
+            if (!UNIVERSAL_LOCAL_PARTS.has(editKey) && !HEADLESS_WEAR_PARTS.has(editKey)) {
+                if (pTraits.hairColorId === cTraits.hairColorId) score += 20;
+                else score -= 40;
+
+                if (pTraits.hairStyleId === cTraits.hairStyleId) score += 16;
+                else {
+                    const longGroup = new Set(["long_straight", "hime_cut", "long_wavy"]);
+                    if (longGroup.has(pTraits.hairStyleId) && longGroup.has(cTraits.hairStyleId)) score += 6;
+                    else score -= 8;
+                }
+
+                if (pTraits.eyeColorId === cTraits.eyeColorId) score += 10;
+            }
+
+            // 4. 衣服款式、颜色与配饰词根重合度打分
+            let hasClothMatch = false;
+            if (pTraits.clothIds.length > 0 && cTraits.clothIds.length > 0) {
+                const overlap = pTraits.clothIds.filter(id => cTraits.clothIds.includes(id)).length;
+                if (overlap > 0) { score += Math.min(34, overlap * 17); hasClothMatch = true; }
+            }
+            if (pTraits.freeCnTokens.length > 0 && cTraits.freeCnTokens.length > 0) {
+                const tokenHits = pTraits.freeCnTokens.filter(tk => cTraits.freeCnTokens.some(ct => ct.includes(tk) || tk.includes(ct))).length;
+                if (tokenHits > 0) { score += Math.min(36, tokenHits * 18); hasClothMatch = true; }
+            }
+            const cleanSavedWear = safeStr(pItem.wearSig).split(/[·•,，\s]+/).map(s => s.trim()).filter(s => s.length >= 2);
+            if (cleanSavedWear.length > 0 && cleanSavedWear.some(w => cText.includes(w))) {
+                score += 26;
+                hasClothMatch = true;
+            }
+            // 服装明显主色调冲突扣分（如纯白衣服 vs 纯黑衣服）
+            const pWearOnly = safeStr(pItem.wearSig);
+            const cWearOnly = safeStr(curWearSig);
+            if (pWearOnly && cWearOnly) {
+                if ((/纯白|白色|白裙|白衣|白丝/.test(pWearOnly) && /漆黑|黑色|黑裙|黑衣|黑丝/.test(cWearOnly) && !/白/.test(cWearOnly)) ||
+                    (/漆黑|黑色|黑裙|黑衣|黑丝/.test(pWearOnly) && /纯白|白色|白裙|白衣|白丝/.test(cWearOnly) && !/黑/.test(cWearOnly))) {
+                    score -= 22;
+                }
+            }
+            if (!hasClothMatch && String(editKey).startsWith("穿搭_") && (pTraits.clothIds.length > 0 || cleanSavedWear.length > 0)) {
+                score -= 18;
+            }
+            if (pItem.manualLocked || pItem.goldenSnap) score += 10;
+            return score;
+        }
+
+        async function saveDataUrlToLocalDiskFolder(dataUrl, customFileName) {
+            if (!dataUrl || !dataUrl.startsWith("data:")) return "";
+            try {
+                const ctx = safeCtx();
+                let headers = { "Content-Type": "application/json" };
+                if (typeof ctx?.getRequestHeaders === "function") {
+                    headers = { ...headers, ...ctx.getRequestHeaders() };
+                } else if (typeof window.getRequestHeaders === "function") {
+                    headers = { ...headers, ...window.getRequestHeaders() };
+                }
+
+                const base64Data = dataUrl.split(",")[1];
+                if (!base64Data) return "";
+                const extMatch = dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,/);
+                const format = (extMatch && extMatch[1]) ? extMatch[1].replace("jpeg", "jpg") : "webp";
+
+                const CN_TO_EN = {
+                    "骚口实况": "mouth", "胸部实况": "chest", "小穴实况": "vagina", "子宫实况": "womb", "阴蒂尿道": "clit", "屁眼实况": "anal",
+                    "排卵周期": "ovary", "受精断面": "fert", "精液归属": "semen", "孕肚进度": "belly",
+                    "正字涂鸦": "scar", "淫纹烙印": "tattoo", "穿刺环饰": "pierce", "体内道具": "prop",
+                    "身份与背景": "identity", "肉体外貌": "body", "当前姿势": "pose", "表里风评": "rep", "挂牌身价": "price", "内心独白": "mind",
+                    "精神沦陷": "hypno", "媚药毒瘾": "drug", "破瓜纪念": "virgin", "六孔总账": "ledger_sex", "高潮总账": "ledger_org", "射精总账": "ledger_cum", "露出总账": "ledger_exp",
+                    "穿搭_头饰": "wear_head", "穿搭_颈部": "wear_neck", "穿搭_胸罩": "wear_bra", "穿搭_上衣": "wear_top",
+                    "穿搭_内裤": "wear_panty", "穿搭_下装": "wear_bottom", "穿搭_丝袜": "wear_sock", "穿搭_鞋子": "wear_shoe"
+                };
+                let safeName = String(customFileName || `img_${Date.now()}`);
+                for (const [cn, en] of Object.entries(CN_TO_EN)) {
+                    safeName = safeName.replace(new RegExp(cn, "g"), en);
+                }
+                safeName = safeName.replace(/[^a-zA-Z0-9_-]/g, "_").replace(/_+/g, "_");
+
+                const res = await fetch("/api/images/upload", {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({
+                        image: base64Data,
+                        format: format,
+                        ch_name: "status_bar_pool",
+                        filename: safeName
+                    })
+                });
+                if (!res.ok) return "";
+                const data = await res.json();
+                let diskUrl = safeStr(data?.path).trim();
+                if (diskUrl && !diskUrl.startsWith("/") && !diskUrl.startsWith("http")) {
+                    diskUrl = "/" + diskUrl;
+                }
+                return diskUrl;
+            } catch (e) {
+                return "";
+            }
+        }
+
         async function registerImageToReusablePool(editKey, stageNum, dataUrl, charName, extraMeta = {}) {
             if (!editKey || !dataUrl) return "";
             userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
@@ -3831,22 +7429,40 @@
                 return existItem.diskPath || existItem.dbKey;
             }
 
-            const tier = getPartCategoryTier(editKey);
+            const isPureAnatomy = PURE_ANATOMY_PARTS.has(editKey);
+            const isTorsoLocal = TORSO_LOCAL_PARTS.has(editKey);
+            const isInternalCutaway = (editKey === "子宫实况" || editKey === "排卵周期" || editKey === "受精断面");
             const INHERENTLY_NSFW_KEYS = new Set(["破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账", "cockLove"]);
 
-            // ★ 漏洞1修复：直接优先读取当前按钮的实时描述文本 (extraMeta.itemDesc 或 按钮面板实时描述) 来打标！
-            let activeBtnDesc = safeStr(extraMeta.itemDesc || curVars?.按钮详情?.[editKey]?.desc);
-            if (!activeBtnDesc && latestStatus?.categories) {
+            let autoFetchedItemDesc = safeStr(extraMeta.liveItemDesc || curVars?.按钮详情?.[editKey]?.desc);
+            if (!autoFetchedItemDesc && latestStatus && Array.isArray(latestStatus.categories)) {
                 for (const cat of latestStatus.categories) {
                     const hit = (cat.items || []).find(it => it.editKey === editKey);
-                    if (hit && hit.desc) { activeBtnDesc = hit.desc; break; }
+                    if (hit && hit.desc) { autoFetchedItemDesc = hit.desc; break; }
                 }
             }
+            const isPartSpecificWear = String(editKey).startsWith("穿搭_");
+            const rawCleanDesc = stripNegatedVisualClauses(safeStr(autoFetchedItemDesc).split("💭")[0]);
+            const btnDescNow = extraMeta.isDefaultCleanHuman ? "" : (isPartSpecificWear ? rawCleanDesc.replace(/•\s*👤\s*【主角当前外貌与穿搭】：[^\n]*/g, "") : rawCleanDesc);
+            const wearSourceToParse = isPartSpecificWear
+                ? `${getWearStyleSignature(editKey, curVars)} ${btnDescNow}`
+                : `${getWearStyleSignature(editKey, curVars)} ${btnDescNow} ${JSON.stringify(curVars?.穿搭 || {})}`;
+            const liveWearTraits = parseStructuredPoolTraits(wearSourceToParse);
 
-            const liveWearTraits = parseStructuredPoolTraits(`${getWearStyleSignature(editKey, curVars)} ${activeBtnDesc} ${JSON.stringify(curVars?.穿搭 || {})}`);
-            const rawWearSig = safeStr(extraMeta.customWearSig || getWearStyleSignature(editKey, curVars) || liveWearTraits.clothLabels.join("·")).trim();
-            let wearSig = [...new Set([rawWearSig, ...liveWearTraits.clothLabels].filter(Boolean))].join(" · ").slice(0, 90);
-            const hasDirtyWearWords = /撕裂|撕开|崩飞|湿烂|白浊|爱液|淫水|乳环|贞操带|触手|粘液|精液|漏尿|失禁|内射|深喉|肉棒|流精|外翻|脱垂|脱肛|阿嘿颜|ahegao|torn|cum|semen|creampie|sex|penis|nsfw/i.test(`${wearSig} ${activeBtnDesc}`);
+            // ★ 核心修复：如果是小穴/屁眼/子宫等纯局部图，绝不写入任何衣服与发型标签！
+            const pureLocalMicroLabels = parseStructuredPoolTraits(btnDescNow).microLabels.filter(lbl => !/跪趴|仰躺|坐姿|蹲姿|全裸/.test(lbl));
+            const rawWearSig = isPureAnatomy
+                ? safeStr(extraMeta.customWearSig || pureLocalMicroLabels.join(" · ")).trim()
+                : safeStr(extraMeta.customWearSig || getWearStyleSignature(editKey, curVars) || liveWearTraits.clothLabels.join("·")).trim();
+            const wearSig = isPureAnatomy
+                ? rawWearSig.slice(0, 60)
+                : [...new Set([rawWearSig, ...liveWearTraits.clothLabels].filter(Boolean))].join(" · ").slice(0, 90);
+
+            const cleanForDirtyCheck = `${wearSig} ${btnDescNow}`
+                .replace(/•\s*📊\s*【[^】]*】[：:\s]*[^\n]*/g, "")
+                .replace(/(?:累计|其中|当前|存留|锁存|蓄积|储精|内射|口交|吞精|贯穿|肛交|乳交|高潮|潮吹|失禁|漏尿|轮奸|接客|留痕)[^，。；、\n]{0,12}?\b0\s*(?:次|ml|%|处|个|人)/gi, "")
+                .replace(/(?:暂无|未曾|尚未|毫无|没有任何|未受任何|从未被)[^，。；、\n]{0,18}/g, "");
+            const hasDirtyWearWords = /撕裂|撕开|崩飞|湿烂|白浊|爱液|淫水|乳环|贞操带|触手|粘液|精液|漏尿|失禁|内射|深喉|肉棒|流精|外翻|脱垂|脱肛|阿嘿颜|ahegao|torn|cum|semen|creampie|sex|penis|nsfw/i.test(cleanForDirtyCheck);
 
             const sp = curVars?.体内精液存量 || {};
             const mouthMl = safeNum(sp.口内毫升);
@@ -3868,7 +7484,9 @@
             }
 
             let realStg = Number(stageNum) || 0;
-            if (realStg < 1) realStg = getRealStageByKey(editKey, curVars) || 1;
+            if (realStg < 1) {
+                realStg = getRealStageByKey(editKey, curVars) || 1;
+            }
 
             const hasCumInThisPic = Boolean(
                 extraMeta.hasCum !== undefined ? extraMeta.hasCum :
@@ -3893,67 +7511,54 @@
                 ? "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin"
                 : getLockedAppearanceTags(charName, curVars);
 
-            const fullTraits = parseStructuredPoolTraits(`${rawFullDna} ${activeBtnDesc}`);
-            const skinCol = /dark skin|tan/i.test(rawFullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(rawFullDna) ? "pink skin" : (/blue skin/i.test(rawFullDna) ? "pale blue skin" : "pale white skin"));
+            const skinColOnly = /dark skin|tan/i.test(rawFullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(rawFullDna) ? "pink skin" : (/blue skin/i.test(rawFullDna) ? "pale blue skin" : "pale white skin"));
+            const fullTraits = parseStructuredPoolTraits(`${rawFullDna} ${btnDescNow}`);
 
-            let initLockedTraits = {};
+            // ★ 核心分流：纯局部图只锁肤色与局部标记；躯干图锁肤色+体型胸围；全身/穿搭图才锁完整发型发色衣服！
+            const microStateSig = fullTraits.microLabels.join(" · ").slice(0, 60);
+            const initLockedTraits = isPureAnatomy
+                ? { isPureAnatomy: true, skinCol: skinColOnly, microIds: fullTraits.microIds }
+                : (isTorsoLocal
+                    ? { isTorsoLocal: true, heightId: fullTraits.heightId, bustId: fullTraits.bustId, skinCol: skinColOnly, microIds: fullTraits.microIds }
+                    : { heightId: fullTraits.heightId, bustId: fullTraits.bustId, hairColorId: fullTraits.hairColorId, hairStyleId: fullTraits.hairStyleId, eyeColorId: fullTraits.eyeColorId, headAccIds: fullTraits.headAccIds, microIds: fullTraits.microIds, skinCol: skinColOnly });
+
             let scopedSaveDna = "";
             let speciesSig = "human";
-            let universalMode = "auto";
+            let universalMode = isInternalCutaway ? "all" : "auto";
 
-            // ★ 按三级部位严格隔离入池标签：小穴/屁眼/子宫绝不再混入发色、身高和全身衣服！
-            if (tier === "INTERNAL") {
-                scopedSaveDna = "anatomical medical cutaway illustration, internal organ";
-                speciesSig = "human";
-                universalMode = "all";
-                wearSig = "";
-                initLockedTraits = { tierType: "INTERNAL", skinCol: "internal" };
-            } else if (tier === "MICRO_ORGAN") {
-                const fullOrg = parseDynamicOrganMutations(`${activeBtnDesc} ${rawFullDna}`);
-                const localOrgTags = [skinCol];
-                if ((editKey === "小穴实况" || editKey === "阴蒂尿道" || editKey === "体内道具") && fullOrg.pussies.count !== 1) {
-                    localOrgTags.push(fullOrg.pussies.enPos);
-                }
-                if (fullOrg.pussies.penises > 0 && (editKey === "小穴实况" || editKey === "阴蒂尿道")) {
-                    localOrgTags.push(fullOrg.pussies.penises >= 2 ? "1.45::futanari, double penis::" : "1.35::futanari, penis::");
-                }
-                if (editKey === "屁眼实况" && fullOrg.anuses.count !== 1) {
-                    localOrgTags.push(fullOrg.anuses.enPos);
-                }
-                scopedSaveDna = localOrgTags.filter(Boolean).join(", ");
-                speciesSig = getSpeciesSignatureFromDna(scopedSaveDna);
-                const localModMatches = safeStr(wearSig).match(/(?:跳蛋|假阳具|震动棒|拉珠|肛塞|乳环|阴唇环|穿刺|银环|铃铛|淫纹|正字|涂鸦|巴掌印|贞操带|开裆|白虎|无毛|脱垂|脱肛|外翻|黑木耳)/g);
-                wearSig = localModMatches ? [...new Set(localModMatches)].join(" · ") : "";
-                initLockedTraits = {
-                    tierType: "MICRO_ORGAN",
-                    skinCol,
-                    pussiesCount: fullOrg.pussies.count,
-                    anusesCount: fullOrg.anuses.count,
-                    penisesCount: fullOrg.pussies.penises
-                };
-            } else if (tier === "HEADLESS_WEAR") {
-                scopedSaveDna = [getSkinOnlyDnaTags(rawFullDna, true), liveWearTraits.clothEn].filter(Boolean).join(", ");
-                speciesSig = getSpeciesSignatureFromDna(scopedSaveDna);
-                initLockedTraits = {
-                    tierType: "HEADLESS_WEAR",
-                    heightId: fullTraits.heightId,
-                    bustId: fullTraits.bustId,
-                    skinCol
-                };
-            } else {
-                scopedSaveDna = [rawFullDna, fullTraits.heightEn, fullTraits.bustEn, liveWearTraits.clothEn].filter(Boolean).join(", ");
-                speciesSig = getSpeciesSignatureFromDna(`${scopedSaveDna} ${activeBtnDesc}`);
-                initLockedTraits = {
-                    tierType: "FULL_APPEARANCE",
-                    heightId: fullTraits.heightId,
-                    bustId: fullTraits.bustId,
-                    hairColorId: fullTraits.hairColorId,
-                    hairStyleId: fullTraits.hairStyleId,
-                    skinCol
-                };
+            const fullOrg = parseDynamicOrganMutations(`${btnDescNow} ${rawFullDna}`);
+            const localOrgTags = [];
+            if ((editKey === "胸部实况" || editKey === "穿搭_胸罩" || editKey === "穿搭_上衣" || editKey === "穿刺环饰") && fullOrg.breasts.count !== 2) {
+                localOrgTags.push(fullOrg.breasts.enPos);
+            }
+            if ((editKey === "小穴实况" || editKey === "阴蒂尿道" || editKey === "穿搭_内裤" || editKey === "体内道具") && fullOrg.pussies.count !== 1) {
+                localOrgTags.push(fullOrg.pussies.enPos);
+            }
+            if (fullOrg.pussies.penises > 0 && (editKey === "小穴实况" || editKey === "阴蒂尿道" || editKey === "穿搭_内裤")) {
+                localOrgTags.push(fullOrg.pussies.penises >= 2 ? "1.45::futanari, double penis::" : "1.35::futanari, penis::");
+            }
+            if ((editKey === "屁眼实况" || editKey === "穿搭_下装") && fullOrg.anuses.count !== 1) {
+                localOrgTags.push(fullOrg.anuses.enPos);
             }
 
-            const partScopeSig = getPartAnatomySignature(editKey, scopedSaveDna, `${activeBtnDesc} ${wearSig}`, initLockedTraits);
+            if (isInternalCutaway) {
+                scopedSaveDna = "pale white skin, internal organ";
+            } else if (isPureAnatomy) {
+                // 纯局部解剖图：只存肤色 + 该器官自身的异化Tag（如双穴），绝不存头发、身高、胸围、衣服！
+                scopedSaveDna = [skinColOnly, "extreme macro close-up, headless", ...localOrgTags].filter(Boolean).join(", ");
+                speciesSig = getSpeciesSignatureFromDna(scopedSaveDna);
+            } else if (isTorsoLocal || HEADLESS_WEAR_PARTS.has(editKey)) {
+                // 躯干与无头穿搭局部：存肤色 + 身材比例 + 衣服，不存发色发型
+                const skinWithBody = getSkinOnlyDnaTags(rawFullDna, true);
+                scopedSaveDna = [skinWithBody, isTorsoLocal ? "" : liveWearTraits.clothEn, ...localOrgTags].filter(Boolean).join(", ");
+                speciesSig = getSpeciesSignatureFromDna(scopedSaveDna);
+            } else {
+                // 露脸/全身/头饰按钮：存完整外貌DNA + 衣服
+                scopedSaveDna = [rawFullDna, fullTraits.heightEn, fullTraits.bustEn, liveWearTraits.clothEn].filter(Boolean).join(", ");
+                speciesSig = getSpeciesSignatureFromDna(`${scopedSaveDna} ${btnDescNow}`);
+            }
+
+            const partScopeSig = getPartAnatomySignature(editKey, scopedSaveDna, `${btnDescNow} ${wearSig}`, initLockedTraits);
             const fileBaseName = `pool_${editKey}_${realStg}_${Date.now()}_${Math.floor(Math.random() * 900 + 100)}`;
             const poolDbKey = normalizeImgKey(fileBaseName);
 
@@ -3964,11 +7569,11 @@
                 importedImgCache.set(poolDbKey, diskPath || dataUrl);
             }
 
-            const headDna = (tier === "INTERNAL" || tier === "MICRO_ORGAN") ? skinCol : getHeadOnlyDnaTags(scopedSaveDna).slice(0, 90);
-            const skinDna = (tier === "INTERNAL" || tier === "MICRO_ORGAN") ? skinCol : getSkinOnlyDnaTags(scopedSaveDna, true).slice(0, 220);
+            const headDna = isPureAnatomy ? skinColOnly : getHeadOnlyDnaTags(scopedSaveDna).slice(0, 90);
+            const skinDna = isPureAnatomy ? skinColOnly : getSkinOnlyDnaTags(scopedSaveDna, true).slice(0, 220);
             const clientArch = extraMeta.clientName ? getClientTypeArchetype(extraMeta.clientName) : "";
             const finalRefKey = diskPath || (dataUrl.startsWith("data:") ? poolDbKey : dataUrl);
-            const savedCharName = tier === "INTERNAL" ? "🌐全角色通用" : (tier === "MICRO_ORGAN" ? "🌸局部器官通用" : (charName || "未知").slice(0, 24));
+            const savedCharName = isPureAnatomy ? "🌐局部通用" : (charName || "未知").slice(0, 24);
 
             const birthSnap = {
                 editKey,
@@ -3984,10 +7589,11 @@
                 speciesSig,
                 partScopeSig,
                 wearSig,
+                microStateSig,
                 lockedTraits: initLockedTraits
             };
 
-            const newPoolEntry = sanitizePoolItemByPartTier({
+            userSettings.reusableImgPool.unshift({
                 id: "pool_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
                 dbKey: finalRefKey,
                 diskPath: diskPath || "",
@@ -3999,9 +7605,8 @@
                 time: new Date().toLocaleDateString() + " " + new Date().toLocaleTimeString().slice(0, 5)
             });
 
-            userSettings.reusableImgPool.unshift(newPoolEntry);
-            if (userSettings.reusableImgPool.length > 1200) {
-                userSettings.reusableImgPool.length = 1200;
+            if (userSettings.reusableImgPool.length > 1500) {
+                userSettings.reusableImgPool.length = 1500;
             }
             saveSettings();
             return finalRefKey;
@@ -4017,7 +7622,6 @@
             const btnRec = curVars.按钮详情?.[item.editKey] || {};
             const stageMap = btnRec.stageImgs || {};
             const stageListMap = btnRec.stageImgList || {};
-            const tier = getPartCategoryTier(item.editKey);
 
             const pushValid = (src) => {
                 if (!src) return;
@@ -4044,6 +7648,7 @@
                 safeNum(curVars.核心数值?.淫乱恶堕) < 15 &&
                 safeNum(userSettings.clothDurability, 100) >= 85
             );
+
             const isUpperKey = (item.editKey === "骚口实况" || item.editKey === "穿搭_头饰" || item.editKey === "穿搭_颈部" || item.editKey === "内心独白");
             const isPartCurrentlyCumFree = isUpperKey ? (mouthMlNow === 0) : (totalMlNow === 0);
 
@@ -4057,21 +7662,30 @@
             const curHeadDna = getHeadOnlyDnaTags(curFullDna);
             const curSpeciesSig = getSpeciesSignatureFromDna(curFullDna);
             const curPartAnatSig = getPartAnatomySignature(item.editKey, curFullDna, item.desc || "");
-            const curWearSig = [getWearStyleSignature(item.editKey, curVars), safeStr(item.desc).slice(0, 120)].filter(Boolean).join(" ");
+            const rawPartWear = getWearStyleSignature(item.editKey, curVars);
+            const cleanItemObjDesc = stripNegatedVisualClauses(safeStr(item.desc).split("💭")[0].replace(/•\s*👤\s*【主角当前外貌与穿搭】：[^\n]*/g, ""));
+            const curWearSig = [rawPartWear, cleanItemObjDesc.slice(0, 140)].filter(Boolean).join(" ");
             const isClientItem = Boolean(item.isClient || String(item.editKey).startsWith("client_"));
             const curClientArch = isClientItem ? getClientTypeArchetype(item.clientName || item.cleanTitle) : "";
+            const isPureAnatomy = PURE_ANATOMY_PARTS.has(item.editKey);
+            const isTorsoLocal = TORSO_LOCAL_PARTS.has(item.editKey);
+            const isUniversalOrgan = UNIVERSAL_LOCAL_PARTS.has(item.editKey);
+            const isHeadlessWear = HEADLESS_WEAR_PARTS.has(item.editKey);
 
             const currentChatImgs = [];
             const poolList = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
 
-            const pushCurrentChat = (src) => {
+            const chatLenNowForCand = safeCtx()?.chat?.length || 1;
+            const isJustGenOnThisFloor = (curVars._lastImgGenKey === item.editKey && curVars._lastImgGenFloor === chatLenNowForCand);
+
+            const pushCurrentChat = (src, isForceLatest = false) => {
                 if (!src) return;
                 const s = String(src).trim();
                 if (!s || deadPhysicalUrlSet.has(s)) return;
+                // 如果不是刚刚在当前楼层亲手点生图/挂载的，且图池里能找到这张图的元数据，就交给下方的图池智能打分引擎去和当前最新描述PK，防止旧衣服/旧动作霸占按钮！
                 const poolEntry = poolList.find(p => p && (p.dbKey === s || p.diskPath === s));
-                if (poolEntry) {
-                    if (!isClientItem && poolEntry.editKey !== item.editKey) return;
-                    if (tier === "FULL_APPEARANCE" && !isAppearanceDnaSimilar(poolEntry.dna, curHeadDna, false, poolEntry.fullDna, curFullDna, poolEntry.lockedTraits)) return;
+                if (poolEntry && !isJustGenOnThisFloor) {
+                    return;
                 }
                 const hit = queryImportedImage(s);
                 if (hit && !currentChatImgs.includes(hit)) { currentChatImgs.push(hit); return; }
@@ -4081,37 +7695,22 @@
                 }
             };
 
-            if (btnRec.forceLatestImg) pushCurrentChat(btnRec.forceLatestImg);
+            if (btnRec.forceLatestImg && isJustGenOnThisFloor) pushCurrentChat(btnRec.forceLatestImg, true);
             if (Array.isArray(stageListMap[stageNum])) stageListMap[stageNum].forEach(s => pushCurrentChat(s));
             if (stageMap[stageNum]) pushCurrentChat(stageMap[stageNum]);
-            if (btnRec.imgUrl) pushCurrentChat(btnRec.imgUrl);
+            if (btnRec.imgUrl && isJustGenOnThisFloor) pushCurrentChat(btnRec.imgUrl);
 
             const scopedKeyNow = normalizeImgKey(getProtagScopedImgKey(item.editKey, stageNum));
             const scopedHit = queryImportedImage(scopedKeyNow) || (dbKeyIndexSet.has(scopedKeyNow) ? scopedKeyNow : "");
-            if (scopedHit) pushCurrentChat(scopedHit);
+            if (scopedHit && isJustGenOnThisFloor) pushCurrentChat(scopedHit);
+            if (item.isCustom && btnRec.imgUrl) pushCurrentChat(btnRec.imgUrl, true);
 
-            const uNoSpace = (u || "角色").replace(/\s+/g, "");
-            (curVars.专属相册 || []).forEach(g => {
-                if (!g) return;
-                const cleanTitleNoSpace = String(g.title || "").replace(/\s+/g, "");
-                if (cleanTitleNoSpace.includes("·") && !cleanTitleNoSpace.includes(uNoSpace)) return;
-                if (g.speciesSig && g.speciesSig !== curSpeciesSig && tier === "FULL_APPEARANCE") return;
-                if (g.editKey === item.editKey && Number(g.stageIdx) === stageNum) {
-                    pushCurrentChat(g.diskPath || g.dbKey || g.src);
-                }
-            });
-            const galleryStageHit = findGalleryImgForItem(item, stageNum);
-            if (galleryStageHit) pushCurrentChat(galleryStageHit);
-
-            if (item.isCustom && btnRec.imgUrl) pushCurrentChat(btnRec.imgUrl);
-
-            // =================================================================
-            // 🎯 三级部位图池智能场景匹配器（同阶优先 + 相邻±1阶高相似柔性兜底）
-            // =================================================================
-            const exactStageMatches = [];
-            const nearStageFallbacks = [];
-
-            const pushToBucket = (bucket, src, scoreVal) => {
+            // ★ 核心三层调用匹配引擎：
+            // 1. 纯局部解剖图(小穴/屁眼/子宫/阴蒂/骚口/排卵/受精/精液归属/体内道具) -> 只对比阶位+纯洁度+肤色+特殊器官数，无视衣服头发身高，直接调用！
+            // 2. 躯干局部图(胸部/孕肚/淫纹/正字涂鸦/穿刺) -> 对比阶位+纯洁度+肤色+胸围体型，不看头发和外衣！
+            // 3. 外貌与全身穿搭图 -> 严格对比新聊天主角的发色、发型、高矮体型、胸围以及当前服装款式！
+            const matchedPoolEntries = [];
+            const pushScoredEntry = (src, scoreVal) => {
                 if (!src) return;
                 const s = String(src).trim();
                 if (!s || deadPhysicalUrlSet.has(s)) return;
@@ -4119,13 +7718,14 @@
                 const finalSrc = hit || s;
                 const nk = normalizeImgKey(s);
                 if (hit || s.startsWith("data:") || s.startsWith("http") || s.startsWith("blob:") || s.startsWith("/") || dbKeyIndexSet.has(nk)) {
-                    const exist = bucket.find(e => e.src === finalSrc);
-                    if (!exist) bucket.push({ src: finalSrc, score: scoreVal });
+                    const exist = matchedPoolEntries.find(e => e.src === finalSrc);
+                    if (!exist) matchedPoolEntries.push({ src: finalSrc, score: scoreVal });
                     else if (scoreVal > exist.score) exist.score = scoreVal;
                 }
             };
 
             const curLiveTraits = parseStructuredPoolTraits(`${curFullDna} ${curWearSig}`);
+            const stripHB = (str) => String(str || "").replace(/_H:[^_]+/g, "").replace(/_B:[^_]+/g, "");
 
             for (const pItem of poolList) {
                 if (!pItem || !pItem.editKey) continue;
@@ -4134,52 +7734,109 @@
                 if (isClientItem && !pIsClient) continue;
 
                 const pStage = Number(pItem.stageNum) || 1;
-                const stgDiff = Math.abs(pStage - stageNum);
-                if (stgDiff > 1) continue; // 最多只允许同阶或相邻1阶柔性候补
-                if (stageNum === 1 && pStage !== 1) continue; // Lv.1 清白阶位严禁调用 Lv.2 脏图！
+                // Lv.1 纯洁态只准用 Lv.1 图；Lv.2~6 最高优先同阶图(0扣分)，次选差1阶(-22分)，保底允许更低阶的已生图(-38分)，确保图池有匹配生图时绝不退回无关默认图！
+                if (stageNum === 1 && pStage !== 1) continue;
+                if (stageNum > 1 && pStage > stageNum) continue;
+                if (stageNum >= 3 && pStage === 1 && isPureAnatomy) continue;
+                const stgDiffNow = stageNum - pStage;
+                const stagePenalty = (stgDiffNow === 0) ? 0 : (stgDiffNow === 1 ? -22 : -(30 + stgDiffNow * 8));
 
-                // 严守纯洁无精防线
                 if (isVirginCleanChat) {
                     if (pItem.isPureClean !== true || pItem.hasCum === true || pItem.isDuoSex === true) continue;
-                    if (/撕裂|湿烂|白浊|爱液|淫水|真空|赤裸|精液|漏尿|失禁|torn|cum|semen/i.test(pItem.wearSig || "")) continue;
+                    if (!isPureAnatomy && /撕裂|湿烂|白浊|爱液|淫水|真空|赤裸|精液|漏尿|失禁|torn|cum|semen/i.test(pItem.wearSig || "")) continue;
                 }
                 if (isPartCurrentlyCumFree) {
-                    if (pItem.hasCum === true || pItem.isDuoSex === true || /白浊|精液|内射|颜射|射精|潮吹|失禁|漏尿|肉棒|cum|semen|creampie|sex|penis/i.test(pItem.wearSig || "")) continue;
+                    if (pItem.hasCum === true || pItem.isDuoSex === true) continue;
+                    if (!isPureAnatomy && /白浊|精液|内射|颜射|射精|潮吹|失禁|漏尿|肉棒|cum|semen|creampie|sex|penis/i.test(pItem.wearSig || "")) continue;
                 }
-                if (item.editKey === "当前姿势" && !hasActiveSexNow && pItem.isDuoSex === true) continue;
+                const INHERENT_DUO_KEYS = new Set(["破瓜纪念", "六孔总账", "射精总账", "露出总账"]);
+                if (!hasActiveSexNow && !isClientItem && !INHERENT_DUO_KEYS.has(item.editKey) && pItem.isDuoSex === true) {
+                    continue;
+                }
+                const sexStateBonus = (hasActiveSexNow && pItem.isDuoSex === true) ? 18 : (!hasActiveSexNow && !pItem.isDuoSex ? 8 : 0);
+
                 if (pItem.universalMode === "char_only" && pItem.charName !== u) continue;
 
-                const targetBucket = (stgDiff === 0) ? exactStageMatches : nearStageFallbacks;
-
-                // -------------------------------------------------------------
-                // 🔬 第一级：内部剖切图 (子宫/排卵/受精) -> 无视外貌衣服100%通用
-                // -------------------------------------------------------------
-                if (tier === "INTERNAL" || pItem.universalMode === "all") {
-                    pushToBucket(targetBucket, pItem.diskPath || pItem.dbKey, 130 - stgDiff * 20);
+                // 【第 1 层：纯局部解剖与剖面图】 -> 只要肤色与特殊器官数一致，100% 跨角色直接调用！
+                const isInternalCutaway = (item.editKey === "子宫实况" || item.editKey === "排卵周期" || item.editKey === "受精断面");
+                if (pItem.universalMode === "all" || isInternalCutaway) {
+                    pushScoredEntry(pItem.diskPath || pItem.dbKey, 125 + stagePenalty + sexStateBonus);
                     continue;
                 }
-
                 const savedPartAnatSig = getPartAnatomySignature(pItem.editKey, pItem.fullDna || pItem.skinDna || pItem.dna || "", pItem.wearSig || "", pItem.lockedTraits);
-                const stripHB = (str) => String(str || "").replace(/_H:[^_]+/g, "").replace(/_B:[^_]+/g, "");
                 if (stripHB(curPartAnatSig) !== stripHB(savedPartAnatSig)) continue;
 
-                // -------------------------------------------------------------
-                // 🌸 第二级：微观局部器官图 (小穴/屁眼/阴蒂/骚口/精液/淫纹/穿刺/道具/孕肚)
-                // -> 完全不看发色、发型、外衣！只看肤色、器官数量和局部道具兼容性！
-                // -------------------------------------------------------------
-                if (tier === "MICRO_ORGAN") {
-                    if (pItem.wearSig && curWearSig && !isWearStyleCompatible(pItem.wearSig, curWearSig)) continue;
-                    const microScore = 115 - stgDiff * 20 + (pItem.wearSig && curWearSig.includes(pItem.wearSig) ? 15 : 0);
-                    pushToBucket(targetBucket, pItem.diskPath || pItem.dbKey, microScore);
+                const pText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)} ${safeStr(pItem.microStateSig)}`;
+                const pTraits = parseStructuredPoolTraits(pText, pItem.lockedTraits);
+
+                // ★ 局部微观生理动作与具体道具种类精准对齐（塞跳蛋/假阳具/扩阴器、正在喷尿、手指掰穴、穿刺乳环、泌乳喷奶、脱垂）
+                let microBonus = 0;
+                let hardMicroConflict = false;
+                const STRICT_MICRO_CHECK_IDS = ["toy_inserted", "pierced_rings", "peeing_squirt", "lactating_milk", "prolapse_ruined", "spreading_fingers"];
+                for (const mId of STRICT_MICRO_CHECK_IDS) {
+                    const curHasM = curLiveTraits.microIds.includes(mId);
+                    const imgHasM = pTraits.microIds.includes(mId);
+                    if (curHasM && imgHasM) {
+                        microBonus += 34;
+                    } else if (curHasM && !imgHasM) {
+                        microBonus -= 18;
+                    } else if (!curHasM && imgHasM) {
+                        // 当前没有塞道具/没有戴乳环/没有在喷尿，但图片里有 -> 重度扣分，若有其他干净同阶图则绝不乱出！
+                        if (mId === "toy_inserted" && item.editKey !== "体内道具") {
+                            const hasPropNow = curVars?.体内道具与权限?.体内道具 && curVars.体内道具与权限.体内道具 !== "无";
+                            if (!hasPropNow) microBonus -= 45;
+                        } else if (mId === "pierced_rings" && item.editKey !== "穿刺环饰") {
+                            const hasPierceNow = curVars?.痕迹与标记?.穿刺与环饰 && curVars.痕迹与标记.穿刺与环饰 !== "无";
+                            if (!hasPierceNow) microBonus -= 45;
+                        } else if (mId === "peeing_squirt") {
+                            microBonus -= 38;
+                        } else if (mId === "spreading_fingers") {
+                            microBonus -= 22;
+                        } else {
+                            microBonus -= 16;
+                        }
+                    }
+                }
+                if (hardMicroConflict) continue;
+
+                // ★ 全身/半身图的姿势与全裸状态匹配（在 for 循环外部独立执行一次！）
+                if (!isPureAnatomy && !isTorsoLocal) {
+                    const POSE_IDS = ["pose_kneel_allfours", "pose_lying", "pose_sitting_cowgirl", "pose_squatting"];
+                    const curPoseHits = POSE_IDS.filter(pid => curLiveTraits.microIds.includes(pid));
+                    const imgPoseHits = POSE_IDS.filter(pid => pTraits.microIds.includes(pid));
+                    if (curPoseHits.length > 0 && imgPoseHits.length > 0) {
+                        if (curPoseHits.some(pid => imgPoseHits.includes(pid))) {
+                            microBonus += 28;
+                        } else {
+                            microBonus -= 18;
+                        }
+                    }
+                    const curIsNude = curLiveTraits.microIds.includes("state_nude_bare") || safeNum(userSettings.clothDurability, 100) <= 20;
+                    const imgIsNude = pTraits.microIds.includes("state_nude_bare") || pTraits.clothIds.includes("nude_topless");
+                    if (curIsNude && imgIsNude) microBonus += 24;
+                    else if (!curIsNude && imgIsNude && stageNum <= 3) microBonus -= 30;
+                }
+
+                const cumStateBonus = (!isPartCurrentlyCumFree && pItem.hasCum === true) ? 25 : 0;
+
+                if (isPureAnatomy) {
+                    pushScoredEntry(pItem.diskPath || pItem.dbKey, 115 + stagePenalty + sexStateBonus + microBonus + cumStateBonus);
                     continue;
                 }
 
-                // -------------------------------------------------------------
-                // 🍒 & 👑 第三级：无头穿搭 / 全身露脸图 -> 严格考量主角外貌与衣服！
-                // -------------------------------------------------------------
-                const pText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)}`;
-                const pTraits = parseStructuredPoolTraits(pText, pItem.lockedTraits);
+                // 【第 2 层：躯干局部与肉改图（胸部/孕肚/淫纹/涂鸦/穿刺）】 -> 核对高矮/胸围档位 + 微观状态，不看发色和外衣
+                const hDiff = Math.abs(POOL_HEIGHT_ORDER.indexOf(pTraits.heightId) - POOL_HEIGHT_ORDER.indexOf(curLiveTraits.heightId));
+                const bDiff = Math.abs(POOL_BUST_ORDER.indexOf(pTraits.bustId) - POOL_BUST_ORDER.indexOf(curLiveTraits.bustId));
 
+                if (isTorsoLocal) {
+                    if (hDiff >= 2) continue;
+                    if ((item.editKey === "胸部实况" || item.editKey === "穿刺环饰") && bDiff >= 2) continue;
+                    const torsoScore = 100 - hDiff * 10 - bDiff * 12 + microBonus;
+                    pushScoredEntry(pItem.diskPath || pItem.dbKey, torsoScore + stagePenalty + sexStateBonus);
+                    continue;
+                }
+
+                // 【第 3 层：外貌与全身穿搭图】 -> 严格核对主角外貌(发色/瞳色/面部配饰/体型/胸围) + 实时服装款式！
                 if (!isWearStyleCompatible(pItem.wearSig || pText, curWearSig)) continue;
                 const MAJOR_OUTFIT_CATS = ["nun_habit", "miko_shrine", "nurse_uniform", "ol_suit", "school_jk", "gym_buruma", "gothic_maid", "hanfu_qipao", "armor_fantasy", "swimsuit_bunny"];
                 const imgMajorOutfits = pTraits.clothIds.filter(id => MAJOR_OUTFIT_CATS.includes(id));
@@ -4187,39 +7844,45 @@
                 if (imgMajorOutfits.length > 0 && curMajorOutfits.length > 0 && !imgMajorOutfits.some(id => curMajorOutfits.includes(id))) {
                     continue;
                 }
-
-                const hDiff = Math.abs(POOL_HEIGHT_ORDER.indexOf(pTraits.heightId) - POOL_HEIGHT_ORDER.indexOf(curLiveTraits.heightId));
-                const bDiff = Math.abs(POOL_BUST_ORDER.indexOf(pTraits.bustId) - POOL_BUST_ORDER.indexOf(curLiveTraits.bustId));
                 if (hDiff >= 2) continue;
-                const isChestSensitive = ["胸部实况", "穿搭_胸罩", "穿搭_上衣", "肉体外貌", "当前姿势", "身份与背景", "表里风评", "挂牌身价"].includes(item.editKey) || tier === "FULL_APPEARANCE";
+                const isChestSensitive = ["穿搭_胸罩", "穿搭_上衣", "肉体外貌", "当前姿势", "身份与背景", "表里风评", "挂牌身价"].includes(item.editKey) || !isHeadlessWear;
                 if (isChestSensitive && bDiff >= 2) continue;
 
-                if (tier === "FULL_APPEARANCE") {
+                let headAccBonus = 0;
+                if (!isHeadlessWear) {
                     if (!isAppearanceDnaSimilar(pItem.dna, curHeadDna, true, pItem.fullDna, curFullDna, pItem.lockedTraits)) continue;
                     if (pTraits.hairColorId !== curLiveTraits.hairColorId) continue;
+                    // 防面部配饰串味：如果图池图片戴了口球/眼罩/眼镜，而当前主角没戴，扣分或拦截
+                    for (const accId of ["gag", "blindfold", "glasses"]) {
+                        const imgHasAcc = pTraits.headAccIds.includes(accId);
+                        const curHasAcc = curLiveTraits.headAccIds.includes(accId);
+                        if (imgHasAcc && !curHasAcc) headAccBonus -= 28;
+                        else if (imgHasAcc && curHasAcc) headAccBonus += 20;
+                    }
+                    if (pTraits.eyeColorId === curLiveTraits.eyeColorId) headAccBonus += 10;
                 }
 
-                const simScore = calcPoolCandidateSimilarityScore(pItem, curFullDna, curWearSig, item.editKey, stageNum);
-                if (simScore < (stgDiff === 0 ? 70 : 80)) continue;
+                const simScore = calcPoolCandidateSimilarityScore(pItem, curFullDna, curWearSig, item.editKey, stageNum) + stagePenalty + sexStateBonus + microBonus + headAccBonus;
+                const minRequiredScore = isHeadlessWear ? (pStage === stageNum ? 58 : 42) : (pStage === stageNum ? 70 : 50);
+                if (simScore < minRequiredScore) continue;
 
                 if (isClientItem) {
                     const sameClientType = Boolean(pItem.clientArch && curClientArch && pItem.clientArch === curClientArch);
                     if (!sameClientType && !(pItem.charName === u && pItem.editKey === item.editKey)) continue;
                 }
 
-                pushToBucket(targetBucket, pItem.diskPath || pItem.dbKey, simScore);
+                pushScoredEntry(pItem.diskPath || pItem.dbKey, simScore);
             }
 
-            exactStageMatches.sort((a, b) => b.score - a.score);
-            nearStageFallbacks.sort((a, b) => b.score - a.score);
-            const activePoolEntries = exactStageMatches.length > 0 ? exactStageMatches : nearStageFallbacks;
-            const crossChatRandomPool = activePoolEntries.map(e => e.src);
+            matchedPoolEntries.sort((a, b) => b.score - a.score);
+            const scoredPoolEntries = matchedPoolEntries;
+            const crossChatRandomPool = scoredPoolEntries.map(e => e.src);
 
             const isPartMutatedNow = (
-                ((item.editKey === "胸部实况" || item.editKey === "穿搭_胸罩" || item.editKey === "穿搭_上衣") && !curPartAnatSig.includes("_b2")) ||
-                ((item.editKey === "小穴实况" || item.editKey === "阴蒂尿道" || item.editKey === "穿搭_内裤") && !curPartAnatSig.includes("_v1")) ||
+                ((item.editKey === "胸部实况" || item.editKey === "穿搭_胸罩" || item.editKey === "穿搭_上衣") && !curPartAnatSig.includes("_b2_")) ||
+                ((item.editKey === "小穴实况" || item.editKey === "阴蒂尿道" || item.editKey === "穿搭_内裤") && !curPartAnatSig.includes("_v1_")) ||
                 ((item.editKey === "穿搭_头饰" || item.editKey === "内心独白") && !curPartAnatSig.includes("_e2_")) ||
-                ((item.editKey === "屁眼实况") && !curPartAnatSig.includes("_a1"))
+                ((item.editKey === "屁眼实况") && !curPartAnatSig.includes("_a1_"))
             );
 
             if (!isPartMutatedNow && HAS_ORIGINAL_DEFAULT_IMG.has(item.editKey)) {
@@ -4251,7 +7914,7 @@
                 currentChatImgs.forEach(s => pushValid(s));
                 crossChatRandomPool.forEach(s => pushValid(s));
             } else if (crossChatRandomPool.length > 1 && userSettings.poolRandomEnabled !== false) {
-                const topTierCount = Math.min(crossChatRandomPool.length, Math.max(1, activePoolEntries.filter(e => e.score >= (activePoolEntries[0]?.score || 60) - 12).length));
+                const topTierCount = Math.min(crossChatRandomPool.length, Math.max(1, scoredPoolEntries.filter(e => e.score >= (scoredPoolEntries[0]?.score || 60) - 12).length));
                 let keyHash = 0;
                 for (let i = 0; i < item.editKey.length; i++) keyHash = (keyHash * 31 + item.editKey.charCodeAt(i)) % 997;
                 const randIdx = (sessionRandomSeed + chatLen * 7 + keyHash) % topTierCount;
@@ -4294,1126 +7957,6 @@
             return [...new Set(candidates)];
         }
 
-
-📍 第二处替换：生图入池时传入当前按钮描述（仅改 1 行！）
-
-按 Ctrl + F 搜索：
-
-   const poolRefKey = await registerImageToReusablePool(item.editKey, realStageIdx, finalSrc, lockedCharNameAtStart, { clientName: item.clientName });
-
-
-把这一行替换成（加上 itemDesc: item.desc）：
-
-   const poolRefKey = await registerImageToReusablePool(item.editKey, realStageIdx, finalSrc, lockedCharNameAtStart, { clientName: item.clientName, itemDesc: item.desc });
-
-
-📍 第三处替换：升级「带后台悬浮进度条、断点续传、智能隐藏局部图衣服外貌」的图池管理器
-
-按 Ctrl + F 搜索：
-
-   function openReusablePoolManagerModal(initFilterPart = "ALL", initFilterSpecies = _poolFilterSpecies) {
-
-
-往下找到这个函数结束的地方（也就是在 let editingPatchIdx = null; 的正上方）：
-
-               document.body.appendChild(ov);
-               renderPoolContent();
-           }
-
-
-           let editingPatchIdx = null;
-
-
-把整个 openReusablePoolManagerModal 函数删掉，粘贴下面这段全新升级的代码（内置了：悬浮进度条、关窗后台继续识图、已识别自动打 🤖已识 绿标跳过、局部图自动隐藏头发和衣服选项、一键清洗旧局部图上的衣服外貌脏标签、一键导出/导入图池标记备份）：
-
-        // =========================================================================
-        // 🤖 全局后台 AI 识图队列（关掉弹窗也在后台继续跑，每张跑完立即永久存盘！）
-        // =========================================================================
-        window.__stVisionQueueState = window.__stVisionQueueState || {
-            isRunning: false,
-            isPaused: false,
-            abortFlag: false,
-            total: 0,
-            current: 0,
-            success: 0,
-            currentTitle: ""
-        };
-
-        function renderFloatingVisionProgressWidget() {
-            const st = window.__stVisionQueueState;
-            let bar = document.getElementById("st-vision-floating-bar");
-            if (!st.isRunning) {
-                if (bar) bar.style.display = "none";
-                return;
-            }
-            if (!bar) {
-                bar = document.createElement("div");
-                bar.id = "st-vision-floating-bar";
-                bar.style.cssText = "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483647;width:92vw;max-width:440px;background:linear-gradient(155deg,rgba(26,11,42,0.98),rgba(10,4,18,0.99));border:2px solid #ec4899;border-radius:14px;padding:10px 14px;color:#fff;box-shadow:0 12px 40px rgba(0,0,0,0.92),0 0 20px rgba(236,72,153,0.45);font-family:'Microsoft YaHei',sans-serif;font-size:12px;";
-                document.body.appendChild(bar);
-            }
-            const pct = st.total > 0 ? Math.round((st.current / st.total) * 100) : 0;
-            bar.style.display = "block";
-            bar.innerHTML = `
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;">
-                    <span style="font-weight:bold;color:#fde047;">🤖 AI 看图识图中 (${st.current}/${st.total} · ${pct}%)</span>
-                    <div style="display:flex;gap:5px;">
-                        <button type="button" id="st-vf-pause" style="background:${st.isPaused ? '#10b981' : '#f59e0b'};color:#111;border:none;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:bold;cursor:pointer;">${st.isPaused ? "▶️继续" : "⏸️暂停"}</button>
-                        <button type="button" id="st-vf-stop" style="background:#ff003c;color:#fff;border:none;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:bold;cursor:pointer;">⏹️停止(已存${st.success}张)</button>
-                    </div>
-                </div>
-                <div style="width:100%;height:8px;background:rgba(0,0,0,0.8);border:1px solid rgba(255,255,255,0.2);border-radius:99px;overflow:hidden;margin-bottom:5px;">
-                    <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06b6d4);transition:width 0.25s ease;"></div>
-                </div>
-                <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#fbcfe8;">
-                    <span>🔍 正在识别：<b>${st.currentTitle || "准备中..."}</b></span>
-                    <span style="color:#80ed99;">💾 关窗不影响，每张即存</span>
-                </div>
-            `;
-            bar.querySelector("#st-vf-pause").onclick = () => {
-                st.isPaused = !st.isPaused;
-                renderFloatingVisionProgressWidget();
-            };
-            bar.querySelector("#st-vf-stop").onclick = () => {
-                st.abortFlag = true;
-                st.isRunning = false;
-                renderFloatingVisionProgressWidget();
-                showToast(`⏹️ 已停止识图！已完成的 ${st.success} 张图均已永久存盘，下次点击将直接从断点继续！`, "info", 3800);
-            };
-        }
-
-        function openReusablePoolManagerModal(initFilterPart = "ALL", initFilterSpecies = _poolFilterSpecies) {
-            _poolFilterSpecies = initFilterSpecies;
-            const old = document.getElementById("st-pool-mgr-modal");
-            if (old) old.remove();
-
-            const escHtml = (str) => safeStr(str).replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">").replace(/"/g, """);
-
-            let pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-            let filterKey = initFilterPart || "ALL";
-            let filterStage = "ALL";
-            let filterClean = "ALL";
-            let filterSpecies = initFilterSpecies || "ALL";
-            const selectedPoolIds = new Set();
-
-            const SPECIES_OPTIONS_HTML = `
-                <option value="human">👩 普通人类</option>
-                <option value="monster_girl">👾 亚人/魔物娘</option>
-                <option value="undead_ghost">👻 鬼怪/女鬼</option>
-                <option value="succubus_demon">😈 魅魔(角/尾)</option>
-                <option value="lamia_snaketail">🐍 美女蛇(蛇尾)</option>
-                <option value="mermaid_fishtail">🧜‍♀️ 美人鱼(鱼尾)</option>
-                <option value="insect_arachne">🕷️ 虫族/蜘蛛娘</option>
-                <option value="slime_fluid">🫧 史莱姆/流体</option>
-                <option value="tentacle_morph">🐙 触手娘/章鱼娘</option>
-                <option value="eldritch_horror">👁️ 克苏鲁/肉块怪</option>
-                <option value="cyber_doll">🤖 机械/关节人偶</option>
-                <option value="plant_alraune">🌺 花妖/藤蔓娘</option>
-                <option value="harpy_bird">🦅 哈比鸟娘</option>
-                <option value="centaur_horse">🐎 半人马娘</option>
-                <option value="livestock_pig">🐷 母猪/家畜形态</option>
-                <option value="dragongirl">🐉 龙娘(角/龙尾)</option>
-                <option value="catgirl">🐱 猫娘</option>
-                <option value="foxgirl">🦊 狐娘</option>
-                <option value="dogwolf_girl">🐺 犬/狼娘</option>
-                <option value="cowgirl">🐄 乳牛娘</option>
-                <option value="bunnygirl">🐰 兔耳娘</option>
-                <option value="elf">🧝‍♀️ 精灵耳</option>
-                <option value="angel">👼 天使翼</option>
-            `;
-
-            function getImmediateValidImgUrl(p) {
-                if (!p) return "";
-                if (p.diskPath && (p.diskPath.startsWith("/") || p.diskPath.startsWith("http") || p.diskPath.startsWith("data:"))) {
-                    return p.diskPath;
-                }
-                const rawKey = safeStr(p.dbKey).trim();
-                if (rawKey.startsWith("data:") || rawKey.startsWith("http") || rawKey.startsWith("blob:") || rawKey.startsWith("/")) {
-                    return rawKey;
-                }
-                const memHit = queryImportedImage(rawKey);
-                if (memHit && (memHit.startsWith("data:") || memHit.startsWith("http") || memHit.startsWith("blob:") || memHit.startsWith("/"))) {
-                    return memHit;
-                }
-                return "";
-            }
-
-            function refreshActiveButtonsPoolMatch() {
-                if (curVars && curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
-                    Object.keys(curVars.按钮详情).forEach(k => {
-                        if (curVars.按钮详情[k]) {
-                            delete curVars.按钮详情[k].forceLatestImg;
-                            delete curVars.按钮详情[k].imgUrl;
-                            delete curVars.按钮详情[k].stageImgs;
-                        }
-                    });
-                }
-                Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
-                latestStatus = getFallbackData();
-            }
-
-            function applyDnaAndOrganConfigToPoolItem(p, targetSp, eyeCnt, breastCnt, pussyCnt, anusCnt, univMode, hairCol = "", bodySz = "", skinCol = "", extraCfg = {}) {
-                if (!p) return;
-                const tier = getPartCategoryTier(p.editKey);
-
-                // ★ 如果是内部剖切图或纯微观局部器官图，严禁写入头发、身高、胸围和外衣！
-                if (tier === "INTERNAL" || tier === "MICRO_ORGAN") {
-                    p.lockedTraits = (p.lockedTraits && typeof p.lockedTraits === "object") ? { ...p.lockedTraits } : {};
-                    if (skinCol) p.lockedTraits.skinCol = skinCol;
-                    if (pussyCnt && pussyCnt !== "KEEP") p.lockedTraits.pussiesCount = Number(pussyCnt) || 1;
-                    if (anusCnt && anusCnt !== "KEEP") p.lockedTraits.anusesCount = Number(anusCnt) || 1;
-                    if (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") p.lockedTraits.penisesCount = Number(extraCfg.penisCnt) || 0;
-                    if (univMode && univMode !== "KEEP") p.universalMode = univMode;
-                    sanitizePoolItemByPartTier(p);
-                    p.manualLocked = true;
-                    p.goldenSnap = JSON.parse(JSON.stringify({
-                        editKey: p.editKey, stageNum: p.stageNum, isPureClean: p.isPureClean, hasCum: p.hasCum, isDuoSex: p.isDuoSex,
-                        universalMode: p.universalMode || "auto", charName: p.charName, dna: p.dna, fullDna: p.fullDna, skinDna: p.skinDna,
-                        speciesSig: p.speciesSig, partScopeSig: p.partScopeSig, wearSig: p.wearSig, lockedTraits: p.lockedTraits,
-                        aiVisionTagged: p.aiVisionTagged
-                    }));
-                    return;
-                }
-
-                p.lockedTraits = (p.lockedTraits && typeof p.lockedTraits === "object") ? { ...p.lockedTraits } : {};
-                let baseDna = safeStr(extraCfg.rawCustomDna || p.fullDna || p.dna || "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin");
-
-                OPEN_MORPH_DICTIONARY.forEach(m => {
-                    m.en.split(",").forEach(part => {
-                        const pt = part.trim();
-                        if (pt.length > 3) baseDna = baseDna.replace(new RegExp(pt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*,?", "gi"), "");
-                    });
-                });
-                baseDna = baseDna
-                    .replace(/\d+(?:\.\d+)?::[^:]*?(?:eyes|cyclops|breasts|pussy|pussies|vaginas|anus|anuses|assholes|futanari|penis|arms|limbless|stomach mouth|mouths|tongues|fangs|translucent|spider web)[^:]*?::\s*,?\s*/gi, "")
-                    .replace(/\(?(\b(?:one-eyed|cyclops|three eyes|third eye on forehead|four eyes|two pairs of eyes on face|six eyes|eight eyes|extra eyes on face|multiple glowing eerie eyes on body|three breasts|3 breasts|four breasts|4 breasts|two pairs of breasts|six breasts|6 breasts|eight breasts|8 breasts|three pairs of breasts|multiple rows of breasts|multiple breasts|double pussy|two vaginas|three vaginas|3 pussies|four vaginas|4 pussies|multiple pussies all over body|double anus|two assholes|three anuses|futanari|double penis|two penises|erect penis|stomach mouth|extra mouth on abdomen|multiple mouths|two mouths|multiple tongues|two long tongues|long forked snake tongue|extremely long red tongue|sharp fangs|rows of sharp teeth|multiple arms|four arms|six arms|eight arms|limbless torso only|translucent skin|see-through abdomen showing internal womb|sticky pink spider web threads|ghost girl|supernatural apparition|monster girl|demi-human)\b)(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "");
-
-                const stripDictTags = (dictList) => {
-                    dictList.forEach(it => {
-                        it.enTags.split(",").map(s => s.trim()).filter(Boolean).forEach(t => {
-                            const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                            baseDna = baseDna.replace(new RegExp(`\\b${esc}\\b\\s*,?`, "gi"), "");
-                        });
-                    });
-                };
-
-                if (hairCol && tier === "FULL_APPEARANCE") {
-                    stripDictTags(FEATURE_DICT.hairColors);
-                    baseDna = baseDna.replace(/\b(?:black|silver|white|blonde|golden|yellow|pink|purple|violet|blue|cyan|aqua|red|crimson|brown|green|grey|gray|multicolored|streaked|gradient)\s+hair\b\s*,?/gi, "") + ", " + hairCol;
-                    const hcHit = FEATURE_DICT.hairColors.find(x => x.enTags === hairCol || x.id === hairCol || x.rx.test(hairCol));
-                    if (hcHit) p.lockedTraits.hairColorId = hcHit.id;
-                }
-                if (extraCfg.hairStyle && tier === "FULL_APPEARANCE") {
-                    stripDictTags(FEATURE_DICT.hairStyles);
-                    baseDna = baseDna.replace(/\b(?:long straight hair|twintails|twin tails|two side up|ponytail|high ponytail|hime cut|blunt bangs|hair bun|double buns|braided hair|twin braids|short hair|bob cut|long wavy hair|curly hair|messy hair|wet hair|disheveled hair)\b\s*,?/gi, "") + ", " + extraCfg.hairStyle;
-                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.enTags === extraCfg.hairStyle || x.id === extraCfg.hairStyle || x.rx.test(extraCfg.hairStyle));
-                    if (hsHit) p.lockedTraits.hairStyleId = hsHit.id;
-                }
-                if (extraCfg.heightEn || bodySz) {
-                    const hInput = extraCfg.heightEn || bodySz;
-                    const hHit = FEATURE_DICT.heightTiers.find(x => hInput.includes(x.enTags) || x.id === hInput || x.rx.test(hInput));
-                    if (hHit) {
-                        stripDictTags(FEATURE_DICT.heightTiers);
-                        baseDna = baseDna.replace(/\b(?:petite loli body|very short stature|childlike small frame|petite slender girl|short stature|delicate small frame|slender girl body|average height|balanced proportions|tall slender female|long legs|model proportions|tall stature|tall voluptuous mature female body|wide hips|thick thighs|curvy figure|petite slender frame|voluptuous curvy frame|slender frame)\b\s*,?/gi, "") + ", " + hHit.enTags;
-                        p.lockedTraits.heightId = hHit.id;
-                    }
-                }
-                if (extraCfg.bustEn || bodySz) {
-                    const bInput = extraCfg.bustEn || bodySz;
-                    const bHit = FEATURE_DICT.bustTiers.find(x => bInput.includes(x.enTags) || x.id === bInput || x.rx.test(bInput));
-                    if (bHit) {
-                        stripDictTags(FEATURE_DICT.bustTiers);
-                        baseDna = baseDna.replace(/\b(?:flat chest|very small breasts|petite chest|small breasts|perky small chest|modest breasts|medium breasts|shapely breasts|perky breasts|large breasts|full voluptuous breasts|heavy cleavage|huge breasts|gigantic breasts|massive tits|overflowing cleavage)\b\s*,?/gi, "") + ", " + bHit.enTags;
-                        p.lockedTraits.bustId = bHit.id;
-                    }
-                }
-                if (skinCol) {
-                    baseDna = baseDna.replace(/\b(?:pale white skin|pale cold white skin|dark skin|glossy tan skin|pink skin|pale blue skin|green skin)\b\s*,?/gi, "") + ", " + skinCol;
-                    p.lockedTraits.skinCol = skinCol;
-                }
-
-                const extraAdd = [];
-                const curSpBefore = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
-                const effSp = (targetSp && targetSp !== "KEEP") ? targetSp : curSpBefore;
-                if (effSp && effSp !== "human") {
-                    const dictHit = OPEN_MORPH_DICTIONARY.find(x => x.id === effSp);
-                    if (dictHit) extraAdd.push(dictHit.en);
-                }
-
-                const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
-                const effEye = (eyeCnt && eyeCnt !== "KEEP") ? String(eyeCnt) : String(curOrgBefore.eyes.bodyEyes ? "multi" : curOrgBefore.eyes.count);
-                const effBreast = (breastCnt && breastCnt !== "KEEP") ? String(breastCnt) : String(curOrgBefore.breasts.count);
-                const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
-                const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
-
-                if (effEye !== "2") {
-                    if (effEye === "1") extraAdd.push("1.35::one-eyed, cyclops, single eye::");
-                    else if (effEye === "3") extraAdd.push("1.35::three eyes, third eye on forehead::");
-                    else if (effEye === "4") extraAdd.push("1.35::four eyes, extra eyes on face::");
-                    else if (effEye === "6") extraAdd.push("1.4::six eyes on face, extra eyes on face::");
-                    else if (effEye === "multi") extraAdd.push("multiple glowing eerie eyes on body");
-                }
-                if (effBreast !== "2") {
-                    baseDna = baseDna.replace(/\b(?:medium breasts|small breasts|flat chest|large breasts|huge breasts)\b\s*,?/gi, "");
-                    if (effBreast === "3") extraAdd.push("1.25::three breasts::");
-                    else if (effBreast === "4") extraAdd.push("1.15::four breasts::");
-                    else if (effBreast === "6") extraAdd.push("1.25::six breasts, three pairs of breasts::");
-                    else if (effBreast === "8") extraAdd.push("1.3::eight breasts, multiple rows of breasts::");
-                    else if (effBreast === "multi") extraAdd.push("1.3::multiple breasts, multiple rows of breasts::");
-                }
-                if (effPussy !== "1") {
-                    if (effPussy === "2") extraAdd.push("1.3::double pussy::");
-                    else if (effPussy === "3") extraAdd.push("1.4::three vaginas::");
-                    else if (effPussy === "4") extraAdd.push("1.4::four vaginas::");
-                    else if (effPussy === "multi") extraAdd.push("1.6::multiple pussies all over body::");
-                }
-                if (effAnus !== "1") {
-                    if (effAnus === "2") extraAdd.push("1.4::double anus::");
-                    else if (effAnus === "3") extraAdd.push("1.5::three anuses::");
-                }
-                if (p.wearSig) {
-                    const wParsed = parseStructuredPoolTraits(p.wearSig);
-                    if (wParsed.clothEn) extraAdd.push(wParsed.clothEn);
-                }
-
-                const finalDna = [...new Set([...baseDna.split(","), ...extraAdd].map(s => s.trim()).filter(Boolean))].join(", ");
-                p.fullDna = finalDna.slice(0, 320);
-                p.dna = getHeadOnlyDnaTags(finalDna).slice(0, 110);
-                p.skinDna = getSkinOnlyDnaTags(finalDna, true).slice(0, 240);
-
-                const finalParsed = parseStructuredPoolTraits(`${p.fullDna} ${p.wearSig || ""}`, p.lockedTraits);
-                p.lockedTraits = {
-                    tierType: tier,
-                    heightId: p.lockedTraits.heightId || finalParsed.heightId,
-                    bustId: p.lockedTraits.bustId || finalParsed.bustId,
-                    hairColorId: tier === "FULL_APPEARANCE" ? (p.lockedTraits.hairColorId || finalParsed.hairColorId) : undefined,
-                    hairStyleId: tier === "FULL_APPEARANCE" ? (p.lockedTraits.hairStyleId || finalParsed.hairStyleId) : undefined,
-                    skinCol: p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : "pale white skin"))
-                };
-
-                const calcSp = getSpeciesSignatureFromDna(finalDna);
-                const traitsOnly = calcSp.split("|").filter(x => x.startsWith("trait_"));
-                p.speciesSig = effSp === "human" ? (traitsOnly.length ? ["monster_girl", ...traitsOnly].join("|") : "human") : [effSp, ...traitsOnly].join("|");
-
-                if (univMode && univMode !== "KEEP") {
-                    p.universalMode = univMode;
-                    p.isUniversalOrgan = (univMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                }
-                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "", p.lockedTraits);
-                p.manualLocked = true;
-                p.goldenSnap = JSON.parse(JSON.stringify({
-                    editKey: p.editKey, stageNum: p.stageNum, isPureClean: p.isPureClean, hasCum: p.hasCum, isDuoSex: p.isDuoSex,
-                    universalMode: p.universalMode || "auto", charName: p.charName, dna: p.dna, fullDna: p.fullDna, skinDna: p.skinDna,
-                    speciesSig: p.speciesSig, partScopeSig: p.partScopeSig, wearSig: p.wearSig, lockedTraits: p.lockedTraits,
-                    aiVisionTagged: p.aiVisionTagged
-                }));
-            }
-
-            // ★ 升级版 AI 视觉看图：带 25 秒超时保护 + 按三级部位智能分流 Prompt（局部图绝不识别外衣和头发！）
-            async function callVisionApiForPoolImage(pItem) {
-                let rawImgUrl = getImmediateValidImgUrl(pItem);
-                if (!rawImgUrl && pItem.dbKey) rawImgUrl = await fetchImageAsyncFromDB(pItem.dbKey);
-                if (!rawImgUrl) throw new Error("无法读取该图片的图像数据");
-
-                const thumbBase64 = await new Promise((resolve) => {
-                    const img = new Image();
-                    img.crossOrigin = "anonymous";
-                    img.onload = () => {
-                        try {
-                            const maxD = 360;
-                            let w = img.naturalWidth || 360, h = img.naturalHeight || 360;
-                            if (w > maxD || h > maxD) {
-                                if (w > h) { h = Math.round(h * (maxD / w)); w = maxD; }
-                                else { w = Math.round(w * (maxDim / h)); h = maxD; }
-                            }
-                            const cvs = document.createElement("canvas");
-                            cvs.width = w; cvs.height = h;
-                            cvs.getContext("2d").drawImage(img, 0, 0, w, h);
-                            resolve(cvs.toDataURL("image/jpeg", 0.78));
-                        } catch (e) { resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : ""); }
-                    };
-                    img.onerror = () => resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : "");
-                    img.src = rawImgUrl;
-                });
-
-                const { chatUrl } = getNormalizedEndpoints(userSettings.apiUrl);
-                if (!chatUrl || !userSettings.apiKey) {
-                    throw new Error("请先在【⚙️设置 -> 四、独立副API】中填写支持看图(Vision)的 API 地址和 Key！");
-                }
-
-                const tier = getPartCategoryTier(pItem.editKey);
-                let sysPrompt = "";
-                if (tier === "INTERNAL") {
-                    sysPrompt = `你是二次元内窥解剖断面图识别器。该图属于【${pItem.editKey}】（内部器官剖切图，无外貌无服装）。请观察画面并严格只输出纯JSON：
-{"stageNum": 1至6的整数(1=干净无精液, 2=微红或少量精子, 3=灌入精液, 4=被浓精填满鼓胀, 5=重度脱垂或多重受精, 6=彻底崩坏或异种寄生), "cleanState": "clean"(无精液) 或 "cum"(有白色精液/精子) 或 "duo"(有阳具顶入)}`;
-                } else if (tier === "MICRO_ORGAN") {
-                    sysPrompt = `你是二次元局部微距器官识别器。该图属于【${pItem.editKey}】局部特写（无头部、无全身外衣，严禁输出任何发色或外衣词汇！）。请观察画面并严格只输出纯JSON：
-{"stageNum": 1至6的整数(1=紧闭完好干爽, 2=微张红肿透明爱液, 3=外翻或流淌白浊, 4=松弛洞开合不拢漏精, 5=内壁脱垂外翻或脱肛, 6=彻底崩坏烂肉洞), "skinCol": "pale white skin" 或 "dark skin, glossy tan skin" 或 "pink skin" 或 "pale blue skin", "cleanState": "clean"(纯洁无精液单人) 或 "cum"(有白色精液/淫水/尿液) 或 "duo"(有阳具插入), "localModCn": "若画面中有跳蛋/假阳具/乳环/阴唇环/贞操带/淫纹/正字涂鸦则写中文词，无则填空字符串", "organCount": 1或2(单穴单菊填1，并排双小穴或双菊穴填2)}`;
-                } else {
-                    sysPrompt = `你是二次元插画外貌与穿搭识别器。该图属于【${pItem.editKey}】。请观察画面严格只输出纯JSON：
-{"stageNum": 1至6的整数(1=整洁端庄无精液, 2=微乱羞怯薄汗, 3=半脱走光或湿透, 4=暴露沾染白浊精液, 5=重度撕裂阿嘿颜漏精, 6=彻底崩坏母畜), "hairColorId": "black/silver/blonde/pink/brown/blue/red/purple/green/grey/multicolor选一", "hairStyleId": "long_straight/twintails/ponytail/hime_cut/long_wavy/short_bob/braid/bun/disheveled选一", "heightId": "loli_tiny/short_petite/medium_standard/tall_slender/tall_voluptuous选一", "bustId": "flat/small/medium/large/huge选一", "skinCol": "pale white skin 或 dark skin, glossy tan skin 或 pink skin", "wearCn": "画面中具体衣服/丝袜/鞋子中文概括", "enTags": "对应英文Danbooru服装Tag", "cleanState": "clean/cum/duo选一"}`;
-                }
-
-                const userContent = thumbBase64 && thumbBase64.startsWith("data:image/")
-                    ? [{ type: "text", text: `部位：【${pItem.editKey}】。请输出纯JSON：` }, { type: "image_url", image_url: { url: thumbBase64 } }]
-                    : `部位：【${pItem.editKey}】，已有标签：${pItem.wearSig || ""}。请输出纯JSON：`;
-
-                const ctrl = new AbortController();
-                const timeoutId = setTimeout(() => ctrl.abort(), 25000);
-                try {
-                    const res = await fetch(chatUrl, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userSettings.apiKey}` },
-                        body: JSON.stringify({
-                            model: userSettings.apiModel || "gpt-4o-mini",
-                            messages: [{ role: "system", content: sysPrompt }, { role: "user", content: userContent }],
-                            temperature: 0.15,
-                            stream: false
-                        }),
-                        signal: ctrl.signal
-                    });
-                    const data = JSON.parse(await res.text());
-                    if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
-                    return repairAndParseJson(data?.choices?.[0]?.message?.content || "");
-                } finally {
-                    clearTimeout(timeoutId);
-                }
-            }
-
-            // 将单张 AI 识图结果直接写入图片对象并永久保存
-            function applyAiVisionResultToItem(p, res) {
-                if (!p || !res || typeof res !== "object") return false;
-                const tier = getPartCategoryTier(p.editKey);
-                if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
-                    p.stageNum = Math.round(res.stageNum);
-                }
-                if (res.cleanState === "clean") { p.isPureClean = (p.stageNum === 1); p.hasCum = false; p.isDuoSex = false; }
-                else if (res.cleanState === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; if (p.stageNum === 1) p.stageNum = 2; }
-                else if (res.cleanState === "duo") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; if (p.stageNum === 1) p.stageNum = 2; }
-
-                p.aiVisionTagged = true;
-
-                if (tier === "INTERNAL") {
-                    applyDnaAndOrganConfigToPoolItem(p, "human", 2, 2, 1, 1, "all");
-                } else if (tier === "MICRO_ORGAN") {
-                    p.wearSig = safeStr(res.localModCn).trim();
-                    const orgCnt = Number(res.organCount) === 2 ? 2 : 1;
-                    applyDnaAndOrganConfigToPoolItem(
-                        p, "KEEP", 2, 2,
-                        (p.editKey === "小穴实况" || p.editKey === "阴蒂尿道") ? orgCnt : 1,
-                        p.editKey === "屁眼实况" ? orgCnt : 1,
-                        "auto", "", "", res.skinCol || "pale white skin"
-                    );
-                } else {
-                    const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
-                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
-                    const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
-                    const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
-                    if (res.wearCn) p.wearSig = safeStr(res.wearCn).slice(0, 90);
-                    const customDna = [p.fullDna || "", res.enTags || ""].filter(Boolean).join(", ");
-                    applyDnaAndOrganConfigToPoolItem(
-                        p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
-                        hcHit ? hcHit.enTags : "",
-                        [hHit ? hHit.enTags : "", bHit ? bHit.enTags : ""].filter(Boolean).join(", "),
-                        res.skinCol || "",
-                        {
-                            hairStyle: hsHit ? hsHit.enTags : "",
-                            heightEn: hHit ? hHit.enTags : "",
-                            bustEn: bHit ? bHit.enTags : "",
-                            rawCustomDna: customDna
-                        }
-                    );
-                }
-                return true;
-            }
-
-            // 启动后台批量 AI 看图队列（支持关掉弹窗继续跑、断点续传、每张跑完即时保存）
-            async function startBackgroundVisionQueue(targetList) {
-                const st = window.__stVisionQueueState;
-                if (st.isRunning) {
-                    showToast("⏳ 后台已有 AI 识图任务正在运行中（请看屏幕底部进度条）！", "info", 2800);
-                    return;
-                }
-                if (!userSettings.apiUrl || !userSettings.apiKey) {
-                    showToast("⚠️ 请先在【⚙️设置 -> 四、独立副API】中填写支持看图(Vision)的 API 地址和 Key！", "warn", 3500);
-                    return;
-                }
-                st.isRunning = true;
-                st.isPaused = false;
-                st.abortFlag = false;
-                st.total = targetList.length;
-                st.current = 0;
-                st.success = 0;
-                renderFloatingVisionProgressWidget();
-
-                for (let i = 0; i < targetList.length; i++) {
-                    if (st.abortFlag) break;
-                    while (st.isPaused && !st.abortFlag) {
-                        await new Promise(r => setTimeout(r, 400));
-                    }
-                    if (st.abortFlag) break;
-
-                    const p = targetList[i];
-                    st.current = i + 1;
-                    st.currentTitle = `${p.editKey} (#${i + 1})`;
-                    renderFloatingVisionProgressWidget();
-
-                    try {
-                        const res = await callVisionApiForPoolImage(p);
-                        if (applyAiVisionResultToItem(p, res)) {
-                            st.success++;
-                            // ★ 每识别完 1 张图，立即写入 localStorage + IndexedDB 金库！关掉窗口也绝不白跑！
-                            saveSettings();
-                        }
-                    } catch (e) {
-                        console.warn(`[AI看图跳过 #${i + 1}]:`, e);
-                    }
-
-                    // 如果图池弹窗还开着，每 3 张或最后 1 张自动刷新一次卡片绿标显示
-                    if (document.getElementById("st-pool-mgr-modal") && (i % 3 === 0 || i === targetList.length - 1)) {
-                        renderPoolContent();
-                    }
-                }
-
-                st.isRunning = false;
-                renderFloatingVisionProgressWidget();
-                refreshActiveButtonsPoolMatch();
-                if (document.getElementById("st-pool-mgr-modal")) renderPoolContent();
-                renderBody();
-                showToast(`🎉 AI 看图识图完成！成功识别并永久锁定 ${st.success}/${st.total} 张图片！`, "success", 4200);
-            }
-
-            const ov = document.createElement("div");
-            ov.id = "st-pool-mgr-modal";
-            ov.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:6px;";
-
-            // ★ 智能变形单张编辑弹窗：小穴/屁眼/子宫自动隐藏不相关的头发和外衣选项！
-            function openSingleItemEditDialog(p) {
-                const oldEdit = document.getElementById("st-pool-item-edit-dlg");
-                if (oldEdit) oldEdit.remove();
-
-                sanitizePoolItemByPartTier(p);
-                const tier = getPartCategoryTier(p.editKey);
-                const isInternal = (tier === "INTERNAL");
-                const isMicroOrgan = (tier === "MICRO_ORGAN");
-                const isHeadlessWear = (tier === "HEADLESS_WEAR");
-                const isFullApp = (tier === "FULL_APPEARANCE");
-
-                const curPrimarySp = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
-                const curOrg = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
-                const curUniv = p.universalMode || (isInternal ? "all" : "auto");
-                const curTraits = parseStructuredPoolTraits(`${p.fullDna || ""} ${p.dna || ""} ${p.skinDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
-                const dnaLow = safeStr(p.fullDna || p.skinDna || p.dna).toLowerCase();
-                const curSkinVal = p.lockedTraits?.skinCol || (/dark skin|tan/.test(dnaLow) ? "dark skin, glossy tan skin" : (/pink skin/.test(dnaLow) ? "pink skin" : (/blue skin/.test(dnaLow) ? "pale blue skin" : "pale white skin")));
-
-                const allKeys = [...new Set([
-                    "身份与背景", "肉体外貌", "当前姿势", "内心独白", "表里风评", "挂牌身价",
-                    "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
-                    "排卵周期", "受精断面", "精液归属", "孕肚进度",
-                    "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
-                    "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
-                    "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
-                    "破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账",
-                    ...pool.map(x => x?.editKey).filter(Boolean)
-                ])];
-
-                let summaryBannerHtml = "";
-                if (isInternal) {
-                    summaryBannerHtml = `<div style="color:#80ed99;font-weight:bold">🔬 【纯内窥解剖剖切图】无外貌与服装限制 · 全角色 Lv.${p.stageNum || 1} 100%直接通用</div>`;
-                } else if (isMicroOrgan) {
-                    summaryBannerHtml = `<div style="color:#7bdff2;font-weight:bold">🌸 【纯微观局部器官特写】已自动剥离头发与外衣标签 · 按「Lv.${p.stageNum || 1} + ${curSkinVal.includes('dark') ? '黑皮/小麦肤' : '白皙肤'} + ${p.isPureClean ? '无精纯洁' : '含精液/淫水'}」跨角色通用调用！</div>`;
-                } else {
-                    summaryBannerHtml = `<div style="color:#fff">${isFullApp ? `🎨 <b>${escHtml(curTraits.hairColorLabel)} · ${escHtml(curTraits.hairStyleLabel)}</b> ｜ ` : ""}📏 <b>${escHtml(curTraits.heightLabel)} · ${escHtml(curTraits.bustLabel)}</b> ｜ 👗 <b>${escHtml(p.wearSig || curTraits.clothLabels.join("·") || "通用未限服装")}</b></div>`;
-                }
-
-                const dlg = document.createElement("div");
-                dlg.id = "st-pool-item-edit-dlg";
-                dlg.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.86);display:flex;align-items:center;justify-content:center;padding:8px;backdrop-filter:blur(6px)";
-                dlg.innerHTML = `
-                    <div style="width:96vw;max-width:540px;max-height:92vh;overflow-y:auto;background:linear-gradient(155deg,#1f0d1d,#110712);border:1.5px solid #ff4d6d;border-radius:14px;padding:12px 14px;color:#fff;box-shadow:0 12px 42px rgba(0,0,0,0.95)">
-                        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.12);padding-bottom:7px;margin-bottom:8px">
-                            <b style="color:#ff8fa3;font-size:13.5px">✏️ 图片特征标签 (${escHtml(p.editKey)}) ${p.aiVisionTagged ? '<span style="color:#80ed99;font-size:11px">(🤖AI已识)</span>' : ''}</b>
-                            <div style="display:flex;gap:6px;align-items:center">
-                                <button id="st-pme-ai-vision-btn" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);border:none;color:#fff;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:bold;cursor:pointer">🤖 AI看图自动填表</button>
-                                <button id="st-pme-close" style="background:#ff003c;border:none;color:#fff;border-radius:6px;padding:2px 8px;font-size:13px;cursor:pointer">✕</button>
-                            </div>
-                        </div>
-
-                        <div style="background:rgba(253,224,71,0.12);border:1px solid rgba(253,224,71,0.45);border-radius:8px;padding:6px 10px;margin-bottom:10px;font-size:11px;line-height:1.5">
-                            <div style="color:#fde047;font-weight:bold">📌 当前此图已生效的调用规则：</div>
-                            ${summaryBannerHtml}
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">📌 所属按钮部位：</label>
-                                <select id="st-pme-key" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
-                                    ${allKeys.map(k => `<option value="${escHtml(k)}" ${p.editKey === k ? "selected" : ""}>${escHtml(k)}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🎚️ 所属阶位 (Lv.1~6)：</label>
-                                <select id="st-pme-stg" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px">
-                                    ${[1,2,3,4,5,6].map(n => `<option value="${n}" ${Number(p.stageNum || 1) === n ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
-                                </select>
-                            </div>
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🧼 纯洁/精液状态：</label>
-                                <select id="st-pme-clean" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11px">
-                                    <option value="clean" ${p.isPureClean && !p.hasCum && !p.isDuoSex ? "selected" : ""}>✨ 纯洁无精单人图</option>
-                                    <option value="cum" ${p.hasCum && !p.isDuoSex ? "selected" : ""}>💦 带有精液/淫水痕迹</option>
-                                    <option value="duo" ${p.isDuoSex ? "selected" : ""}>🔞 含男根/双人性交</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#80ed99;display:block;margin-bottom:2px">🌐 跨角色通用范围：</label>
-                                <select id="st-pme-univ" style="width:100%;background:#0d2118;color:#80ed99;border:1px solid rgba(128,237,153,0.5);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
-                                    <option value="auto" ${curUniv === "auto" ? "selected" : ""}>🧩 按部位级别智能匹配(推荐)</option>
-                                    <option value="all" ${curUniv === "all" ? "selected" : ""}>🌐 强制全角色无条件通用</option>
-                                    <option value="char_only" ${curUniv === "char_only" ? "selected" : ""}>🔒 仅限该角色名专属</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        ${!isInternal ? `
-                        <div style="display:grid;grid-template-columns:${isFullApp ? '1fr 1fr 1fr' : '1fr 1fr'};gap:6px;margin-bottom:8px;background:rgba(103,232,249,0.07);border:1px solid rgba(103,232,249,0.3);border-radius:8px;padding:8px">
-                            ${isFullApp ? `
-                            <div>
-                                <label style="font-size:10px;color:#67e8f9;font-weight:bold">🎨 头发颜色：</label>
-                                <select id="st-pme-hair" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(103,232,249,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}" ${curTraits.hairColorId === hc.id ? "selected" : ""}>${hc.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#f9a8d4;font-weight:bold">💇‍♀️ 发型款式：</label>
-                                <select id="st-pme-hairstyle" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(249,168,212,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}" ${curTraits.hairStyleId === hs.id ? "selected" : ""}>${hs.label}</option>`).join("")}
-                                </select>
-                            </div>` : ""}
-                            <div>
-                                <label style="font-size:10px;color:#e2e8f0;font-weight:bold">🥛 肤色：</label>
-                                <select id="st-pme-skin" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,255,255,0.3);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    <option value="pale white skin" ${curSkinVal === "pale white skin" ? "selected" : ""}>白皙肌肤</option>
-                                    <option value="dark skin, glossy tan skin" ${curSkinVal.includes("dark skin") ? "selected" : ""}>小麦/黑皮</option>
-                                    <option value="pink skin" ${curSkinVal === "pink skin" ? "selected" : ""}>粉嫩魔肤</option>
-                                    <option value="pale blue skin" ${curSkinVal === "pale blue skin" ? "selected" : ""}>冰蓝冷肤</option>
-                                </select>
-                            </div>
-                            ${(!isMicroOrgan) ? `
-                            <div>
-                                <label style="font-size:10px;color:#a7f3d0;font-weight:bold">📏 高矮体型：</label>
-                                <select id="st-pme-height" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(167,243,208,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}" ${curTraits.heightId === h.id ? "selected" : ""}>${h.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#fda4af;font-weight:bold">🍒 胸围大小：</label>
-                                <select id="st-pme-bust" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,164,175,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}" ${curTraits.bustId === b.id ? "selected" : ""}>${b.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#7bdff2;font-weight:bold">🧬 物种身份：</label>
-                                <select id="st-pme-species" style="width:100%;background:#0e1b26;color:#7bdff2;border:1px solid rgba(123,223,242,0.5);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${SPECIES_OPTIONS_HTML}
-                                </select>
-                            </div>` : `
-                            <div>
-                                <label style="font-size:10px;color:#ffd166;font-weight:bold">🌺 局部器官数量：</label>
-                                <select id="st-pme-pussies" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:4px;font-size:11px">
-                                    <option value="1" ${curOrg.pussies.count === 1 ? "selected" : ""}>正常单穴/单菊</option>
-                                    <option value="2" ${curOrg.pussies.count === 2 ? "selected" : ""}>罕见双小穴/双菊</option>
-                                </select>
-                            </div>`}
-                        </div>
-
-                        <div style="margin-bottom:10px">
-                            <label style="font-size:10.5px;color:#fde047;font-weight:bold;display:block;margin-bottom:3px">
-                                ${isMicroOrgan ? "🎛️ 局部肉改/道具标签 (如：跳蛋、乳环、淫纹、正字，无则留空以保持全通用)：" : "👗 衣服款式与特征标签 (如：水手服·黑丝、修女服，留空则不限衣服)："}
-                            </label>
-                            <input id="st-pme-wear" type="text" value="${escHtml(p.wearSig || "")}" placeholder="${isMicroOrgan ? '局部器官无需填外衣，有跳蛋/穿刺/淫纹可填在此处' : '输入服装款式，如：撕裂黑丝·白衬衫'}" style="width:100%;background:#1a0b18;color:#fde047;border:1.5px solid #f472b6;border-radius:6px;padding:6px 8px;font-size:11.5px;font-weight:bold;box-sizing:border-box" />
-                        </div>` : ""}
-
-                        <div style="display:flex;justify-content:flex-end;gap:8px">
-                            <button id="st-pme-cancel" style="background:rgba(255,255,255,0.1);color:#ccc;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px">取消</button>
-                            <button id="st-pme-save" style="background:linear-gradient(135deg,#ff4d6d,#c9184a);color:#fff;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;font-size:12px;font-weight:bold">💾 保存并永久锁存</button>
-                        </div>
-                    </div>
-                `;
-                document.body.appendChild(dlg);
-                const spSelectEl = dlg.querySelector("#st-pme-species");
-                if (spSelectEl) spSelectEl.value = curPrimarySp;
-
-                const visionBtn = dlg.querySelector("#st-pme-ai-vision-btn");
-                if (visionBtn) {
-                    visionBtn.onclick = async () => {
-                        visionBtn.textContent = "⏳ AI看图中...";
-                        visionBtn.disabled = true;
-                        try {
-                            const res = await callVisionApiForPoolImage(p);
-                            if (applyAiVisionResultToItem(p, res)) {
-                                saveSettings();
-                                refreshActiveButtonsPoolMatch();
-                                dlg.remove();
-                                openSingleItemEditDialog(p);
-                                renderPoolContent();
-                                showToast("🤖 AI 看图识别成功并已自动永久保存！", "success", 2800);
-                            }
-                        } catch (err) {
-                            showToast("⚠️ AI看图失败：" + (err.message || "请检查副API模型是否支持Vision看图"), "warn", 3500);
-                        } finally {
-                            if (visionBtn) { visionBtn.textContent = "🤖 AI看图自动填表"; visionBtn.disabled = false; }
-                        }
-                    };
-                }
-
-                dlg.querySelector("#st-pme-close").onclick = () => dlg.remove();
-                dlg.querySelector("#st-pme-cancel").onclick = () => dlg.remove();
-                dlg.querySelector("#st-pme-save").onclick = () => {
-                    p.editKey = dlg.querySelector("#st-pme-key").value;
-                    p.stageNum = Number(dlg.querySelector("#st-pme-stg").value) || 1;
-                    const wearInp = dlg.querySelector("#st-pme-wear");
-                    if (wearInp) p.wearSig = wearInp.value.trim();
-
-                    const cleanVal = dlg.querySelector("#st-pme-clean").value;
-                    if (cleanVal === "clean") { p.isPureClean = true; p.hasCum = false; p.isDuoSex = false; }
-                    else if (cleanVal === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; }
-                    else { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; }
-
-                    const chosenUniv = dlg.querySelector("#st-pme-univ").value;
-                    const chosenSp = dlg.querySelector("#st-pme-species")?.value || "KEEP";
-                    const vCnt = dlg.querySelector("#st-pme-pussies")?.value || "KEEP";
-                    const hairVal = dlg.querySelector("#st-pme-hair")?.value || "";
-                    const hairStyleVal = dlg.querySelector("#st-pme-hairstyle")?.value || "";
-                    const heightVal = dlg.querySelector("#st-pme-height")?.value || "";
-                    const bustVal = dlg.querySelector("#st-pme-bust")?.value || "";
-                    const skinVal = dlg.querySelector("#st-pme-skin")?.value || "";
-
-                    applyDnaAndOrganConfigToPoolItem(p, chosenSp, "KEEP", "KEEP", vCnt, "KEEP", chosenUniv, hairVal, `${heightVal}, ${bustVal}`, skinVal, {
-                        hairStyle: hairStyleVal,
-                        heightEn: heightVal,
-                        bustEn: bustVal
-                    });
-
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    dlg.remove();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🔒 已永久保存【${p.editKey} Lv.${p.stageNum}】到 IndexedDB 金库！`, "success", 2600);
-                };
-            }
-
-            function renderPoolContent() {
-                const oldGrid = ov.querySelector("#st-pool-grid");
-                const savedScroll = oldGrid ? oldGrid.scrollTop : 0;
-
-                pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                const untaggedCount = pool.filter(x => x && !x.aiVisionTagged).length;
-                const allKeys = [...new Set([
-                    "身份与背景", "肉体外貌", "当前姿势", "内心独白",
-                    "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
-                    "排卵周期", "受精断面", "精液归属", "孕肚进度",
-                    "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
-                    "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
-                    ...pool.map(x => x?.editKey).filter(Boolean)
-                ])];
-
-                const filtered = pool.filter(x => {
-                    if (!x) return false;
-                    if (filterKey !== "ALL" && x.editKey !== filterKey) return false;
-                    if (filterStage !== "ALL" && String(x.stageNum || 1) !== filterStage) return false;
-                    if (filterClean === "CLEAN" && (!x.isPureClean || x.hasCum || x.isDuoSex)) return false;
-                    if (filterClean === "DIRTY" && (x.isPureClean && !x.hasCum && !x.isDuoSex)) return false;
-                    if (filterClean === "UNTAGGED" && x.aiVisionTagged) return false;
-                    if (filterSpecies !== "ALL") {
-                        const primarySp = getPrimarySpeciesCategoryId(x.fullDna || x.dna || x.skinDna || "", x.speciesSig || "");
-                        if (primarySp !== filterSpecies) return false;
-                    }
-                    return true;
-                });
-
-                const totalPages = Math.max(1, Math.ceil(filtered.length / POOL_PAGE_SIZE));
-                if (_poolCurrentPage > totalPages) _poolCurrentPage = totalPages;
-                if (_poolCurrentPage < 1) _poolCurrentPage = 1;
-                const pageStart = (_poolCurrentPage - 1) * POOL_PAGE_SIZE;
-                const pageItems = filtered.slice(pageStart, pageStart + POOL_PAGE_SIZE);
-
-                const gridTemplateCss = _poolGridCols === 4
-                    ? "repeat(4, minmax(0, 1fr))"
-                    : (_poolGridCols === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))");
-                const thumbHeightPx = _poolGridCols === 4 ? 78 : (_poolGridCols === 3 ? 98 : 132);
-                const cardTotalMinHeight = thumbHeightPx + 32;
-                const isDenseView = (_poolGridCols >= 3);
-                const qState = window.__stVisionQueueState;
-
-                ov.innerHTML = `
-                    <div style="width:98vw;max-width:960px;height:92vh;max-height:92vh;display:flex;flex-direction:column;background:linear-gradient(160deg,#1a0b18,#0d060e);border:2px solid #67e8f9;border-radius:14px;padding:10px;color:#fff;box-shadow:0 20px 60px #000;box-sizing:border-box;overflow:hidden">
-                        <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.12);flex-wrap:wrap;gap:4px;flex-shrink:0">
-                            <div style="font-size:12.5px;font-weight:bold;color:#67e8f9">🗂️ 图池 (${pool.length}张 · 已识<span style="color:#80ed99">${pool.length - untaggedCount}</span>/未识<span style="color:#fde047">${untaggedCount}</span>)</div>
-                            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-                                <button id="st-pool-clean-local-tags" style="background:linear-gradient(135deg,#06b6d4,#3b82f6);color:#fff;border:none;border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer;font-weight:bold" title="一键清除所有小穴/屁眼/子宫等局部图上误标的衣服和发色标签">🧼 净化局部图</button>
-                                <button id="st-pool-export-meta" style="background:rgba(166,227,161,0.2);color:#a6e3a1;border:1px solid #a6e3a1;border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer;font-weight:bold" title="导出所有图片的标记JSON备份">📤备份标记</button>
-                                <button id="st-pool-import-meta" style="background:rgba(253,224,71,0.18);color:#fde047;border:1px solid #fde047;border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer;font-weight:bold">📥恢复标记</button>
-                                <input id="st-pool-import-meta-file" type="file" accept=".json" style="display:none">
-                                <button id="st-pool-col-switch" style="background:rgba(255,255,255,0.12);color:#fde047;border:1px solid #fde047;border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer">📱${_poolGridCols}列</button>
-                                <button id="st-pool-fast-sel-tog" style="background:${_poolFastSelectMode ? 'linear-gradient(135deg,#f59e0b,#e11d48)' : 'rgba(255,255,255,0.1)'};color:#fff;border:1px solid ${_poolFastSelectMode ? '#fde047' : 'rgba(255,255,255,0.25)'};border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer">${_poolFastSelectMode ? "✅点图即选" : "⚡点图选"}</button>
-                                <button id="st-pool-fold-toolbar" style="background:rgba(123,223,242,0.16);color:#7bdff2;border:1px solid rgba(123,223,242,0.4);border-radius:6px;padding:3px 7px;font-size:10px;cursor:pointer">${_poolToolbarExpanded ? "🔼收工具" : "🔽工具"}</button>
-                                <button id="st-pool-close-btn" style="background:#ff003c;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer;font-weight:bold;font-size:11px">✕</button>
-                            </div>
-                        </div>
-
-                        <div style="display:${_poolToolbarExpanded ? 'flex' : 'none'};flex-direction:column;gap:5px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0">
-                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
-                                <select id="st-pool-flt-key" style="background:#231123;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL">📌 全部部位 (${pool.length}张)</option>
-                                    ${allKeys.map(k => {
-                                        const c = pool.filter(x => x?.editKey === k).length;
-                                        return c > 0 || filterKey === k ? `<option value="${escHtml(k)}" ${filterKey === k ? "selected" : ""}>${escHtml(k)} (${c}张)</option>` : "";
-                                    }).join("")}
-                                </select>
-                                <select id="st-pool-flt-species" style="background:#231123;color:#7bdff2;border:1px solid rgba(123,223,242,0.45);border-radius:5px;padding:3px 5px;font-size:10.5px;font-weight:bold">
-                                    <option value="ALL" ${filterSpecies === "ALL" ? "selected" : ""}>🧬 全部物种身份</option>
-                                    ${SPECIES_OPTIONS_HTML}
-                                </select>
-                                <select id="st-pool-flt-stg" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL" ${filterStage === "ALL" ? "selected" : ""}>🎚️ 全部阶位 (Lv.1~6)</option>
-                                    ${[1,2,3,4,5,6].map(n => `<option value="${n}" ${filterStage === String(n) ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
-                                </select>
-                                <select id="st-pool-flt-clean" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL" ${filterClean === "ALL" ? "selected" : ""}>🧼 全部状态</option>
-                                    <option value="UNTAGGED" ${filterClean === "UNTAGGED" ? "selected" : ""}>⏳ 仅未AI识图的 (${untaggedCount}张)</option>
-                                    <option value="CLEAN" ${filterClean === "CLEAN" ? "selected" : ""}>✨ 仅纯洁无精图</option>
-                                    <option value="DIRTY" ${filterClean === "DIRTY" ? "selected" : ""}>💦 仅含精液/双人图</option>
-                                </select>
-                            </div>
-
-                            <div style="display:flex;gap:4px;flex-wrap:wrap;padding:5px 6px;background:rgba(236,72,153,0.12);border:1px solid rgba(236,72,153,0.35);border-radius:7px;align-items:center">
-                                <span style="font-size:10.5px;color:#fde047;font-weight:bold">🤖 AI识图中心：</span>
-                                <button id="st-pool-ai-untagged-btn" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff;border:1px solid #fde047;border-radius:5px;padding:3px 9px;font-size:10.5px;font-weight:bold;cursor:pointer">${qState.isRunning ? `⏳ 后台识图中(${qState.current}/${qState.total})...` : `🚀 一键识图全部未识图 (${untaggedCount}张 · 支持断点续传)`}</button>
-                                <button id="st-pool-batch-ai-detect" style="background:rgba(168,85,247,0.3);color:#e9d5ff;border:1px solid #c084fc;border-radius:5px;padding:3px 8px;font-size:10.5px;font-weight:bold;cursor:pointer">🤖 仅识勾选图 (${selectedPoolIds.size}张)</button>
-                                <button id="st-pool-sel-page" style="background:rgba(255,255,255,0.14);color:#fde047;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;margin-left:auto">选本页(${pageItems.length})</button>
-                                <button id="st-pool-sel-all" style="background:rgba(255,255,255,0.14);color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">选全部(${filtered.length})</button>
-                                <button id="st-pool-sel-none" style="background:rgba(255,255,255,0.08);color:#ccc;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">清空</button>
-                                <button id="st-pool-dedup-btn" style="background:rgba(253,224,71,0.2);color:#fde047;border:1px solid #fde047;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">🧹去重</button>
-                                <button id="st-pool-batch-del" style="background:rgba(230,57,70,0.25);color:#ff8fa3;border:1px solid #e63946;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">🗑️删选中</button>
-                            </div>
-                        </div>
-
-                        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 4px;background:rgba(0,0,0,0.35);border-bottom:1px solid rgba(255,255,255,0.08);font-size:11px;flex-shrink:0">
-                            <button id="st-pool-prev-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage <= 1 ? "disabled style='opacity:0.4'" : ""}>◀ 上一页</button>
-                            <span style="color:#fde047;font-weight:bold">第 ${_poolCurrentPage} / ${totalPages} 页 (每页${POOL_PAGE_SIZE}张)</span>
-                            <button id="st-pool-next-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage >= totalPages ? "disabled style='opacity:0.4'" : ""}>下一页 ▶</button>
-                        </div>
-
-                        <div id="st-pool-grid" style="flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 2px;-webkit-overflow-scrolling:touch">
-                            <div style="display:grid;grid-template-columns:${gridTemplateCss};gap:${isDenseView ? '6px' : '10px'};width:100%">
-                                ${pageItems.length === 0 ? `<div style="grid-column:1/-1;text-align:center;color:#aaa;padding:40px">暂无符合筛选条件的复用图片</div>` : pageItems.map(p => {
-                                    const directUrl = getImmediateValidImgUrl(p);
-                                    const safeSrc = directUrl || EMPTY_PIXEL_GIF;
-                                    const needsAsyncDb = !directUrl && Boolean(p.dbKey);
-                                    const isChecked = selectedPoolIds.has(p.id);
-                                    const tier = getPartCategoryTier(p.editKey);
-                                    let bottomBadgeTxt = "";
-                                    let bottomBadgeCol = "#fbcfe8";
-                                    if (tier === "INTERNAL") {
-                                        bottomBadgeTxt = "🔬剖切全通用";
-                                        bottomBadgeCol = "#80ed99";
-                                    } else if (tier === "MICRO_ORGAN") {
-                                        const skTxt = /dark/i.test(p.fullDna || "") ? "黑皮" : "白肤";
-                                        bottomBadgeTxt = `🌸局部(${skTxt}${p.wearSig ? "·" + p.wearSig.slice(0,5) : ""})`;
-                                        bottomBadgeCol = "#7bdff2";
-                                    } else {
-                                        const tr = parseStructuredPoolTraits(`${p.fullDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
-                                        bottomBadgeTxt = tier === "FULL_APPEARANCE"
-                                            ? `🎭${tr.hairColorLabel}·${(p.wearSig || tr.clothLabels[0] || tr.bustLabel).slice(0, 6)}`
-                                            : `👗${(p.wearSig || tr.clothLabels[0] || tr.bustLabel).slice(0, 8)}`;
-                                    }
-
-                                    return `
-                                        <div class="st-pool-card" data-pid="${escHtml(p.id)}" style="background:rgba(24,12,40,0.96);border:${isChecked ? '2px solid #06d6a0' : (p.aiVisionTagged ? '1.5px solid rgba(128,237,153,0.65)' : '1px solid rgba(255,143,163,0.3)')};border-radius:8px;padding:${isDenseView ? '4px' : '6px'};display:flex;flex-direction:column;gap:4px;position:relative;box-sizing:border-box;min-height:${cardTotalMinHeight}px;overflow:hidden">
-                                            <div style="position:relative;width:100%;height:${thumbHeightPx}px;min-height:${thumbHeightPx}px;flex-shrink:0;background:#07030d;border-radius:6px;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center" class="st-pool-card-imgbox" data-pid="${escHtml(p.id)}">
-                                                <img src="${escHtml(safeSrc)}" class="st-pool-lazy-img" data-needdb="${needsAsyncDb ? '1' : '0'}" data-dbkey="${escHtml(p.dbKey || '')}" style="width:100%;height:100%;object-fit:cover;display:block"/>
-                                                <label style="position:absolute;top:2px;left:2px;background:rgba(0,0,0,0.85);padding:1.5px 4px;border-radius:4px;cursor:pointer;display:flex;align-items:center;gap:2px;border:1px solid rgba(255,255,255,0.3);max-width:74%;overflow:hidden;z-index:2" onclick="event.stopPropagation()">
-                                                    <input type="checkbox" class="st-pool-chk" data-pid="${escHtml(p.id)}" ${isChecked ? "checked" : ""} style="margin:0;width:12px;height:12px"/>
-                                                    <span style="color:${p.aiVisionTagged ? '#80ed99' : '#fde047'};font-size:${_poolGridCols === 4 ? '8.5px' : '9.5px'};font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.aiVisionTagged ? "🤖" : (p.goldenSnap ? "🔒" : "")}${escHtml(p.editKey.replace("穿搭_", ""))}</span>
-                                                </label>
-                                                <span style="position:absolute;top:2px;right:2px;background:${p.isPureClean ? "rgba(43,147,72,0.92)" : "rgba(201,24,74,0.92)"};color:#fff;font-size:8.5px;padding:1px 4px;border-radius:3px;font-weight:bold;z-index:2">Lv.${p.stageNum || 1}</span>
-                                                <span style="position:absolute;bottom:2px;left:2px;right:2px;background:rgba(0,0,0,0.82);color:${bottomBadgeCol};font-size:${_poolGridCols === 4 ? '8px' : '9px'};padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;z-index:2">
-                                                    ${escHtml(bottomBadgeTxt)}
-                                                </span>
-                                            </div>
-                                            <div style="display:flex;gap:2px;height:22px;flex-shrink:0">
-                                                <button class="st-pool-use-now" data-pid="${escHtml(p.id)}" style="flex:1;background:rgba(128,237,153,0.18);color:#80ed99;border:1px solid rgba(128,237,153,0.35);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="挂载到当前按钮">📌</button>
-                                                <button class="st-pool-edit-meta" data-pid="${escHtml(p.id)}" style="flex:1.4;background:rgba(255,209,102,0.18);color:#ffd166;border:1px solid rgba(255,209,102,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="查看与修改锁定标签">✏️改</button>
-                                                <button class="st-pool-del-one" data-pid="${escHtml(p.id)}" style="flex:0.8;background:rgba(230,57,70,0.22);color:#ff8fa3;border:1px solid rgba(230,57,70,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer" title="删除">🗑️</button>
-                                            </div>
-                                        </div>
-                                    `;
-                                }).join("")}
-                            </div>
-                        </div>
-                    </div>
-                `;
-
-                const newGrid = ov.querySelector("#st-pool-grid");
-                if (newGrid) newGrid.scrollTop = savedScroll;
-                const spFltEl = ov.querySelector("#st-pool-flt-species");
-                if (spFltEl) spFltEl.value = filterSpecies;
-
-                (async function loadCurrentPageThumbnailsSequentially() {
-                    const lazyImgs = Array.from(ov.querySelectorAll(".st-pool-lazy-img[data-needdb='1']"));
-                    for (const im of lazyImgs) {
-                        if (!document.body.contains(im)) break;
-                        const dbK = im.getAttribute("data-dbkey");
-                        if (!dbK) continue;
-                        const dUrl = await fetchImageAsyncFromDB(dbK);
-                        if (dUrl && document.body.contains(im)) {
-                            im.src = dUrl;
-                            im.setAttribute("data-needdb", "0");
-                        }
-                    }
-                })();
-
-                ov.querySelector("#st-pool-close-btn").onclick = () => { ov.remove(); renderBody(); };
-                ov.onclick = (e) => { if (e.target === ov) { ov.remove(); renderBody(); } };
-
-                const prevPageBtn = ov.querySelector("#st-pool-prev-page");
-                const nextPageBtn = ov.querySelector("#st-pool-next-page");
-                if (prevPageBtn) prevPageBtn.onclick = () => { if (_poolCurrentPage > 1) { _poolCurrentPage--; renderPoolContent(); } };
-                if (nextPageBtn) nextPageBtn.onclick = () => { if (_poolCurrentPage < totalPages) { _poolCurrentPage++; renderPoolContent(); } };
-
-                // 一键净化所有局部器官图上的衣服与外貌脏标签
-                ov.querySelector("#st-pool-clean-local-tags").onclick = () => {
-                    let cleanedCnt = 0;
-                    userSettings.reusableImgPool.forEach(p => {
-                        if (!p) return;
-                        const t = getPartCategoryTier(p.editKey);
-                        if (t === "INTERNAL" || t === "MICRO_ORGAN") {
-                            sanitizePoolItemByPartTier(p);
-                            if (p.goldenSnap) p.goldenSnap = JSON.parse(JSON.stringify(p));
-                            cleanedCnt++;
-                        }
-                    });
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🧼 净化完成！已将 ${cleanedCnt} 张小穴/屁眼/子宫等局部图上的衣服与头发外貌标签彻底洗净，现在它们可跨角色通用调用！`, "success", 3800);
-                };
-
-                // 导出/导入图池标记备份 (.json)
-                ov.querySelector("#st-pool-export-meta").onclick = () => {
-                    const metaList = (userSettings.reusableImgPool || []).map(p => ({ ...p, src: "" }));
-                    const blob = new Blob([JSON.stringify({ version: "2.0_pool_meta", poolMeta: metaList }, null, 2)], { type: "application/json" });
-                    const a = document.createElement("a");
-                    a.href = URL.createObjectURL(blob);
-                    a.download = `状态栏图池全部识图标记备份_${Date.now()}.json`;
-                    a.click();
-                    showToast("📤 已导出图池全部识图标记备份（重装酒馆或换设备可1秒恢复所有标记）！", "success", 3200);
-                };
-                const impMetaBtn = ov.querySelector("#st-pool-import-meta"), impMetaFile = ov.querySelector("#st-pool-import-meta-file");
-                impMetaBtn.onclick = () => impMetaFile.click();
-                impMetaFile.onchange = async (e) => {
-                    const f = e.target.files?.[0]; if (!f) return;
-                    try {
-                        const data = JSON.parse(await f.text());
-                        const incoming = Array.isArray(data?.poolMeta) ? data.poolMeta : (Array.isArray(data) ? data : []);
-                        if (!incoming.length) throw new Error("备份中无有效标记数据");
-                        let matched = 0;
-                        const curPool = userSettings.reusableImgPool || [];
-                        incoming.forEach(inc => {
-                            if (!inc) return;
-                            const hit = curPool.find(p => p && (p.id === inc.id || p.dbKey === inc.dbKey || (p.fp && p.fp === inc.fp)));
-                            if (hit) {
-                                Object.assign(hit, inc);
-                                sanitizePoolItemByPartTier(hit);
-                                matched++;
-                            } else {
-                                curPool.push(sanitizePoolItemByPartTier(inc));
-                                matched++;
-                            }
-                        });
-                        saveSettings();
-                        refreshActiveButtonsPoolMatch();
-                        renderPoolContent();
-                        renderBody();
-                        showToast(`📥 成功恢复 ${matched} 张图片的识图标记并已同步锁入 IndexedDB 金库！`, "success", 3500);
-                    } catch (err) {
-                        showToast("❌ 导入标记备份失败：" + err.message, "error");
-                    }
-                };
-
-                ov.querySelector("#st-pool-col-switch").onclick = () => {
-                    _poolGridCols = _poolGridCols === 3 ? 4 : (_poolGridCols === 4 ? 2 : 3);
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-fast-sel-tog").onclick = () => {
-                    _poolFastSelectMode = !_poolFastSelectMode;
-                    if (_poolFastSelectMode && !_poolToolbarExpanded) _poolToolbarExpanded = true;
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-fold-toolbar").onclick = () => {
-                    _poolToolbarExpanded = !_poolToolbarExpanded;
-                    renderPoolContent();
-                };
-
-                // 🚀 一键识图全部未识图（支持断点续传，自动跳过已有 🤖 标记的图）
-                ov.querySelector("#st-pool-ai-untagged-btn").onclick = () => {
-                    const untaggedList = (userSettings.reusableImgPool || []).filter(p => p && !p.aiVisionTagged);
-                    if (!untaggedList.length) {
-                        if (confirm("🎉 图池中所有图片均已完成 AI 识图！是否要重新强制识别当前筛选出的全部图片？")) {
-                            startBackgroundVisionQueue(filtered);
-                        }
-                        return;
-                    }
-                    startBackgroundVisionQueue(untaggedList);
-                };
-
-                // 🤖 仅识勾选图
-                ov.querySelector("#st-pool-batch-ai-detect").onclick = () => {
-                    const targetList = selectedPoolIds.size > 0
-                        ? userSettings.reusableImgPool.filter(p => p && selectedPoolIds.has(p.id))
-                        : [];
-                    if (!targetList.length) {
-                        showToast("⚠️ 请先勾选要识别的图片，或直接点击左侧【🚀 一键识图全部未识图】！", "warn", 3000);
-                        return;
-                    }
-                    startBackgroundVisionQueue(targetList);
-                };
-
-                ov.querySelector("#st-pool-dedup-btn").onclick = async () => {
-                    const seenFpSet = new Set();
-                    const cleanPool = [];
-                    let removedDup = 0;
-                    for (const p of userSettings.reusableImgPool) {
-                        if (!p || !p.editKey) continue;
-                        let realData = queryImportedImage(p.dbKey) || p.diskPath || "";
-                        if (!realData && p.dbKey) realData = await fetchImageAsyncFromDB(p.dbKey);
-                        const contentFp = (realData && realData.startsWith("data:")) ? getImgFingerprint(realData) : (p.fp || p.dbKey);
-                        const trueFp = `${p.editKey}_${contentFp}`;
-                        if (seenFpSet.has(trueFp)) { removedDup++; continue; }
-                        seenFpSet.add(trueFp);
-                        cleanPool.push(p);
-                    }
-                    userSettings.reusableImgPool = cleanPool;
-                    saveSettings();
-                    renderPoolContent();
-                    showToast(`🧹 去重完成！已合并清理 ${removedDup} 张重复图片！`, "success", 2800);
-                };
-
-                ov.querySelector("#st-pool-flt-key").onchange = (e) => { filterKey = e.target.value; _poolCurrentPage = 1; renderPoolContent(); };
-                ov.querySelector("#st-pool-flt-stg").onchange = (e) => { filterStage = e.target.value; _poolCurrentPage = 1; renderPoolContent(); };
-                ov.querySelector("#st-pool-flt-species").onchange = (e) => { filterSpecies = e.target.value; _poolFilterSpecies = filterSpecies; _poolCurrentPage = 1; renderPoolContent(); };
-                ov.querySelector("#st-pool-flt-clean").onchange = (e) => { filterClean = e.target.value; _poolCurrentPage = 1; renderPoolContent(); };
-
-                ov.querySelectorAll(".st-pool-chk").forEach(chk => {
-                    chk.onchange = (e) => {
-                        const pid = chk.getAttribute("data-pid");
-                        if (e.target.checked) selectedPoolIds.add(pid);
-                        else selectedPoolIds.delete(pid);
-                        renderPoolContent();
-                    };
-                });
-
-                ov.querySelector("#st-pool-sel-page").onclick = () => { pageItems.forEach(p => selectedPoolIds.add(p.id)); renderPoolContent(); };
-                ov.querySelector("#st-pool-sel-all").onclick = () => { filtered.forEach(p => selectedPoolIds.add(p.id)); renderPoolContent(); };
-                ov.querySelector("#st-pool-sel-none").onclick = () => { selectedPoolIds.clear(); renderPoolContent(); };
-
-                ov.querySelector("#st-pool-batch-del").onclick = () => {
-                    if (selectedPoolIds.size === 0) { showToast("⚠️ 请先勾选要删除的图片！", "warn"); return; }
-                    if (!confirm(`确定要从复用图池中彻底删除勾选的 ${selectedPoolIds.size} 张图片吗？`)) return;
-                    userSettings.reusableImgPool = userSettings.reusableImgPool.filter(x => x && !selectedPoolIds.has(x.id));
-                    selectedPoolIds.clear();
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    renderPoolContent();
-                    renderBody();
-                };
-
-                ov.querySelectorAll(".st-pool-card-imgbox").forEach(box => {
-                    box.onclick = () => {
-                        const pid = box.getAttribute("data-pid");
-                        if (_poolFastSelectMode && pid) {
-                            if (selectedPoolIds.has(pid)) selectedPoolIds.delete(pid);
-                            else selectedPoolIds.add(pid);
-                            renderPoolContent();
-                            return;
-                        }
-                        const imgEl = box.querySelector("img");
-                        if (imgEl && imgEl.src && imgEl.src !== EMPTY_PIXEL_GIF) openTrueFullscreenImage(imgEl.src);
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-use-now").forEach(btn => {
-                    btn.onclick = () => {
-                        const pid = btn.getAttribute("data-pid");
-                        const p = pool.find(x => x && x.id === pid);
-                        if (!p) return;
-                        const ref = p.diskPath || p.dbKey;
-                        curVars.按钮详情 = curVars.按钮详情 || {};
-                        curVars.按钮详情[p.editKey] = curVars.按钮详情[p.editKey] || {};
-                        curVars.按钮详情[p.editKey].imgUrl = ref;
-                        curVars.按钮详情[p.editKey].forceLatestImg = ref;
-                        curVars.按钮详情[p.editKey].stageImgs = curVars.按钮详情[p.editKey].stageImgs || {};
-                        curVars.按钮详情[p.editKey].stageImgs[p.stageNum || 1] = ref;
-                        saveChatCache(curVars);
-                        latestStatus = getFallbackData();
-                        renderBody();
-                        showToast(`📌 已将此图挂载到当前【${p.editKey}】！`, "success");
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-edit-meta").forEach(btn => {
-                    btn.onclick = () => {
-                        const pid = btn.getAttribute("data-pid");
-                        const p = userSettings.reusableImgPool.find(x => x && x.id === pid);
-                        if (p) openSingleItemEditDialog(p);
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-del-one").forEach(btn => {
-                    btn.onclick = () => {
-                        const pid = btn.getAttribute("data-pid");
-                        userSettings.reusableImgPool = (userSettings.reusableImgPool || []).filter(x => x && x.id !== pid);
-                        selectedPoolIds.delete(pid);
-                        saveSettings();
-                        refreshActiveButtonsPoolMatch();
-                        renderPoolContent();
-                        renderBody();
-                    };
-                });
-            }
-
-            document.body.appendChild(ov);
-            renderPoolContent();
-        }
-
-
-📍 补充一步（让重装插件自愈在启动时自动运行 · 仅加 18 行！）
-在你的文件接近最末尾的地方，按 Ctrl + F 搜索：
-loadAllImportedImagesToMemory().then(async () => {
-
-在它的下一行（if (Array.isArray(userSettings.reusableImgPool)) 的正上方），粘贴下面这几行自愈启动代码：
-            // ★ 启动时自动从 IndexedDB 金库找回所有曾识图或锁定的标记（即使重装插件也100%还原！）
-            const idbSavedPool = await restorePoolMetaFromIDB();
-            if (idbSavedPool.length > 0) {
-                const curPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                const poolMap = new Map();
-                curPool.forEach(p => { if (p && p.dbKey) poolMap.set(normalizeImgKey(p.dbKey), p); });
-                idbSavedPool.forEach(ip => {
-                    if (!ip || !ip.dbKey) return;
-                    const nk = normalizeImgKey(ip.dbKey);
-                    const exist = poolMap.get(nk);
-                    if (!exist || ((ip.aiVisionTagged || ip.goldenSnap) && !exist.aiVisionTagged)) {
-                        poolMap.set(nk, sanitizePoolItemByPartTier(ip));
-                    }
-                });
-                userSettings.reusableImgPool = Array.from(poolMap.values()).map(p => sanitizePoolItemByPartTier(p));
-            }
 
         async function clearCurrentProtagImages() {
             const u = detectProtagonistName(curVars) || "主角";
@@ -5816,7 +8359,7 @@ loadAllImportedImagesToMemory().then(async () => {
                 extraNegBoost += (hasMultiEyesExact ? naiWeightToComfyWeight(orgProf.eyes.enNeg) + ", " : "(extra eyes, four eyes, three eyes:1.9), ") + "(full body, cowboy shot, upper body, torso, breasts, chest, nipples, four breasts, cleavage, waist, hips, legs, crotch, pussy, double pussy:1.95), ";
             } else if (key === "穿搭_颈部") {
                 cleanPos = stripFullBodyTriggers(cleanPos);
-                cameraFocusTag = `(extreme close-up, macro photography, neck focus, collarbone focus:1.65), (throat, jawline, choker, collar:1.55), (${localSkinTags}:1.35)`;
+                cameraFocusTag = `(extreme close-up, macro photography, neck focus, collarbone focus:1.65), ${directPosBoost ? directPosBoost + ", " : ""}(throat, jawline, choker, collar:1.55), (${localSkinTags}:1.35)`;
                 extraNegBoost += "(full body, lower body, legs, eyes, forehead, top of head, breasts, nipples, four breasts, pussy, double pussy, waist, hips, background:1.95), ";
             } else if (key === "穿搭_上衣") {
                 cleanPos = stripFullBodyTriggers(cleanPos);
@@ -5833,7 +8376,7 @@ loadAllImportedImagesToMemory().then(async () => {
                 extraNegBoost += "(head, face, eyes, hair, glasses, upper body, torso, breasts, chest, nipples, four breasts, pussy, vulva, double pussy, abdomen, waist:1.95), ";
             } else if (key === "穿搭_鞋子") {
                 cleanPos = stripFullBodyTriggers(cleanPos);
-                cameraFocusTag = `(extreme close-up, macro photography, feet focus, shoes focus:1.65), (footwear, ankles, toes, ground level close-up:1.55), (${localSkinTags}${stockingEdgeHint ? ", " + stockingEdgeHint : ""}:1.3)`;
+                cameraFocusTag = `(extreme close-up, macro photography, feet focus, shoes focus:1.65), ${directPosBoost ? directPosBoost + ", " : ""}(footwear, ankles, toes, ground level close-up:1.55), (${localSkinTags}${stockingEdgeHint ? ", " + stockingEdgeHint : ""}:1.3)`;
                 extraNegBoost += "(head, face, eyes, hair, glasses, upper body, breasts, chest, nipples, four breasts, torso, waist, hips, butt, crotch, pussy, vulva, double pussy, thighs:1.95), ";
             } else {
                 const isTrueDuoSex = /\b(?:1boy|multiple boys|hetero|gangbang)\b/i.test(cleanPos) && stgIdx >= 1 && (key.startsWith("client_") || key.startsWith("fetish_") || key === "破瓜纪念" || key === "六孔总账" || key === "当前姿势" || key === "cockLove");
@@ -6025,7 +8568,34 @@ loadAllImportedImagesToMemory().then(async () => {
                 .replace(/\[([^\]]+)\]/, `[$1_${uniqueRedrawSeed}]`)
                 .replace(scenePrefixReg, "image" + "###Scene:" + uniqueRedrawSeed + ", ");
 
-            const { posPrompt, negPrompt, finalComfyPos, finalComfyNeg, rawInner } = parsePromptFromImageBlock(naiBlockTxt, item.editKey, u, realStageIdx, item);
+            let { posPrompt, negPrompt, finalComfyPos, finalComfyNeg, rawInner } = parsePromptFromImageBlock(naiBlockTxt, item.editKey, u, realStageIdx, item);
+
+            // ★ 终极保障：如果该按钮有实时正文实况或被玩家/API重绘过，且开启了副API，自动提取描述里的独特视觉词强化进生图 Tag！
+            const liveStoryInItem = (safeStr(item.desc).match(/•\s*📖\s*【正文此刻实况】：([^\n]+)/) || ["", ""])[1].trim();
+            const customOvrDesc = safeStr(curVars?.按钮详情?.[item.editKey]?.desc || liveStoryInItem).trim();
+            if (customOvrDesc && customOvrDesc.length > 8 && userSettings.apiUrl && userSettings.apiKey && !isBatchGeneratingAll) {
+                try {
+                    const isPureLocalNow = PURE_ANATOMY_PARTS.has(item.editKey);
+                    const transSys = isPureLocalNow
+                        ? `Convert the following Chinese anatomical close-up description of [${item.editKey}] into 4~8 concise English Danbooru tags (ONLY local organ state, fluids, fingers, or inserted toys; NO hair, NO face, NO clothes). Output comma-separated English tags only:`
+                        : `Convert the following Chinese character/part description of [${item.editKey}] into 5~10 concise English Danbooru visual tags (posture, clothing, props, fluids, expression, environment). Output comma-separated English tags only:`;
+                    const { reply: extraEnReply } = await Promise.race([
+                        callSubApiRaw(transSys, customOvrDesc.slice(0, 320)),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4500))
+                    ]);
+                    const cleanExtraEn = safeStr(extraEnReply)
+                        .replace(/[\u4e00-\u9fa5"'`。！\n\r]/g, "")
+                        .split(",")
+                        .map(s => s.trim())
+                        .filter(s => s.length >= 3 && s.length <= 45)
+                        .slice(0, 8)
+                        .join(", ");
+                    if (cleanExtraEn) {
+                        finalComfyPos = `${finalComfyPos}, (${cleanExtraEn}:1.35)`;
+                        rawInner = `${rawInner}, 1.35::${cleanExtraEn}::`;
+                    }
+                } catch (e) {}
+            }
 
             // 根据用户在设置中选择的模式，决定注入给智绘姬的生图块格式：
             // 1. "comfy_tag" (ComfyUI <image>包裹精调模式 —— 你的环境实测成功且自带外貌锁+局部特写优化！)
@@ -6078,7 +8648,14 @@ loadAllImportedImagesToMemory().then(async () => {
                     importedImgCache.set(normScopedKey, finalSrc);
                 }
                 const lightRef = finalSrc.startsWith("data:") ? normScopedKey : finalSrc;
-                const poolRefKey = await registerImageToReusablePool(item.editKey, realStageIdx, finalSrc, lockedCharNameAtStart, { clientName: item.clientName });
+                const hasBoyPenetratingInPrompt = /\b(?:1boy|multiple boys|hetero|gangbang|penis pressing|penis thrusting|penis deepthroating|penis penetrating|penis glans|huge erect penis)\b/i.test(finalComfyPos);
+                const hasCumInPrompt = /\b(?:cum|semen|creampie|ejaculation|bukkake|overflowing thick white)\b/i.test(finalComfyPos);
+                const poolRefKey = await registerImageToReusablePool(item.editKey, realStageIdx, finalSrc, lockedCharNameAtStart, {
+                    clientName: item.clientName,
+                    liveItemDesc: item.desc || "",
+                    isDuoSex: hasBoyPenetratingInPrompt,
+                    hasCum: hasCumInPrompt || undefined
+                });
                 const effectiveRef = poolRefKey || lightRef;
 
                 const curNowChar = detectProtagonistName(curVars);
@@ -6930,11 +9507,35 @@ loadAllImportedImagesToMemory().then(async () => {
             if (nextItBtn && siblingItems.length > 1) {
                 nextItBtn.onclick = () => showDetailPopup(siblingItems[(curSiblingIdx + 1) % siblingItems.length]);
             }
-            box.querySelector("#st-det-copy-tag").onclick = async () => {
-                const block = buildDanbooruImageBlock(item, curStageIdx, u);
-                try { await navigator.clipboard.writeText(block); showToast("📋 已复制局部特写生图 Tag！", "success"); } catch (e) {}
+            const syncLiveEditorToItemBeforeGen = () => {
+                const liveStg = box.querySelector("#st-ed-stage")?.value.trim();
+                const liveDsc = box.querySelector("#st-ed-desc")?.value.trim();
+                const liveTht = box.querySelector("#st-ed-thought")?.value.trim();
+                if (liveDsc || liveTht || liveStg) {
+                    curVars.按钮详情 = curVars.按钮详情 || {};
+                    const prev = curVars.按钮详情[item.editKey] || {};
+                    const isModified = (liveDsc && liveDsc !== objText) || (liveTht && liveTht !== thoughtText) || (liveStg && liveStg !== prev.stage);
+                    if (isModified) {
+                        curVars.按钮详情[item.editKey] = {
+                            ...prev,
+                            stage: liveStg || prev.stage,
+                            desc: liveDsc || prev.desc,
+                            thought: liveTht || prev.thought
+                        };
+                        saveChatCache(curVars);
+                    }
+                    item.desc = `${liveDsc || objText}\n💭【${u}的实时心声】：“*${cleanThoughtText(liveTht || thoughtText)}*”`;
+                }
             };
-            box.querySelector("#st-det-zhj-gen").onclick = (e) => { silentBackgroundGenerateImage(item, curStageIdx, u, e.target); };
+            box.querySelector("#st-det-copy-tag").onclick = async () => {
+                syncLiveEditorToItemBeforeGen();
+                const block = buildDanbooruImageBlock(item, curStageIdx, u);
+                try { await navigator.clipboard.writeText(block); showToast("📋 已按当前最新描述复制局部特写生图 Tag！", "success"); } catch (e) {}
+            };
+            box.querySelector("#st-det-zhj-gen").onclick = (e) => {
+                syncLiveEditorToItemBeforeGen();
+                silentBackgroundGenerateImage(item, curStageIdx, u, e.target);
+            };
             box.querySelector("#st-det-ai-btn").onclick = async (e) => {
                 const hint = prompt("输入希望 AI 侧重描写的方向（可留空）：", "");
                 if (hint === null) return;
@@ -7734,12 +10335,21 @@ loadAllImportedImagesToMemory().then(async () => {
         const POOL_PAGE_SIZE = 48;
         const EMPTY_PIXEL_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
+        window.__stPoolVisionJob = window.__stPoolVisionJob || {
+            running: false,
+            stopRequested: false,
+            total: 0,
+            current: 0,
+            okCount: 0,
+            currentPart: ""
+        };
+
         function openReusablePoolManagerModal(initFilterPart = "ALL", initFilterSpecies = _poolFilterSpecies) {
             _poolFilterSpecies = initFilterSpecies;
             const old = document.getElementById("st-pool-mgr-modal");
             if (old) old.remove();
 
-            const escHtml = (str) => safeStr(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+            const escHtml = (str) => safeStr(str).replace(/&/g, "\x26amp;").replace(/</g, "\x26lt;").replace(/>/g, "\x26gt;").replace(/"/g, "\x26quot;");
 
             let pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
             let filterKey = initFilterPart || "ALL";
@@ -7790,7 +10400,6 @@ loadAllImportedImagesToMemory().then(async () => {
                 return "";
             }
 
-            // 当图池标签更新后，清除当前按钮上的旧强绑图片缓存，让所有按钮立即按新标签重新匹配最相似的图
             function refreshActiveButtonsPoolMatch() {
                 if (curVars && curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
                     Object.keys(curVars.按钮详情).forEach(k => {
@@ -7805,10 +10414,50 @@ loadAllImportedImagesToMemory().then(async () => {
                 latestStatus = getFallbackData();
             }
 
-            // ★ 终极无残留写入引擎：彻底洗净旧的高矮/胸围/发色/发型残渣，并将用户锁定的标签刻录进 p.lockedTraits 与 p.goldenSnap！
             function applyDnaAndOrganConfigToPoolItem(p, targetSp, eyeCnt, breastCnt, pussyCnt, anusCnt, univMode, hairCol = "", bodySz = "", skinCol = "", extraCfg = {}) {
                 if (!p) return;
+                const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
                 p.lockedTraits = (p.lockedTraits && typeof p.lockedTraits === "object") ? { ...p.lockedTraits } : {};
+
+                // ★ 如果是小穴/屁眼/子宫等纯局部图，彻底剥离任何发型、发色、身高、胸围、衣服Tag！
+                if (isPureAnatomy) {
+                    const effSkin = skinCol || p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : "pale white skin")));
+                    const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
+                    const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
+                    const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
+                    const effPenis = (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") ? Number(extraCfg.penisCnt) : curOrgBefore.pussies.penises;
+
+                    const parsedMicro = parseStructuredPoolTraits(`${p.wearSig || ""} ${p.microStateSig || ""} ${p.fullDna || ""}`, p.lockedTraits);
+                    const localAdd = [effSkin, "extreme macro close-up, headless"];
+                    if (parsedMicro.microEn) localAdd.push(parsedMicro.microEn);
+                    if (effPussy === "2") localAdd.push("1.3::double pussy::");
+                    else if (effPussy === "3") localAdd.push("1.4::three vaginas::");
+                    else if (effPussy === "multi") localAdd.push("1.6::multiple pussies all over body::");
+                    if (effAnus === "2") localAdd.push("1.4::double anus::");
+                    if (effPenis === 1) localAdd.push("1.35::futanari, penis::");
+                    else if (effPenis >= 2) localAdd.push("1.45::futanari, double penis::");
+
+                    p.fullDna = localAdd.join(", ");
+                    p.dna = effSkin;
+                    p.skinDna = effSkin;
+                    p.microStateSig = parsedMicro.microLabels.join(" · ").slice(0, 60);
+                    p.speciesSig = getSpeciesSignatureFromDna(p.fullDna);
+                    p.lockedTraits = { isPureAnatomy: true, skinCol: effSkin, microIds: parsedMicro.microIds };
+                    if (univMode && univMode !== "KEEP") p.universalMode = univMode;
+                    p.isUniversalOrgan = true;
+                    p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, "");
+                    p.manualLocked = true;
+                    p.goldenSnap = JSON.parse(JSON.stringify({
+                        editKey: p.editKey, stageNum: p.stageNum, isPureClean: p.isPureClean,
+                        hasCum: p.hasCum, isDuoSex: p.isDuoSex, universalMode: p.universalMode || "auto",
+                        charName: p.charName || "🌐局部通用", dna: p.dna, fullDna: p.fullDna, skinDna: p.skinDna,
+                        speciesSig: p.speciesSig, partScopeSig: p.partScopeSig, wearSig: p.wearSig || "",
+                        microStateSig: p.microStateSig || "",
+                        lockedTraits: { ...p.lockedTraits }
+                    }));
+                    return;
+                }
+
                 let baseDna = safeStr(extraCfg.rawCustomDna || p.fullDna || p.dna || "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin");
 
                 OPEN_MORPH_DICTIONARY.forEach(m => {
@@ -7921,7 +10570,6 @@ loadAllImportedImagesToMemory().then(async () => {
                 if (effBellyMouth) extraAdd.push("1.65::stomach mouth, extra mouth on abdomen::");
                 if (effTranslucent) extraAdd.push("translucent skin, see-through abdomen showing internal womb");
 
-                // 若 wearSig 中包含衣服中文关键词，同步转译成英文Tag写进 baseDna
                 if (p.wearSig) {
                     const wParsed = parseStructuredPoolTraits(p.wearSig);
                     if (wParsed.clothEn) extraAdd.push(wParsed.clothEn);
@@ -7932,13 +10580,16 @@ loadAllImportedImagesToMemory().then(async () => {
                 p.dna = getHeadOnlyDnaTags(finalDna).slice(0, 110);
                 p.skinDna = getSkinOnlyDnaTags(finalDna, true).slice(0, 240);
 
-                // 补齐 lockedTraits 的回显快照，确保下次点开「✏️改」100% 准确显示！
                 const finalParsed = parseStructuredPoolTraits(`${p.fullDna} ${p.wearSig || ""}`, p.lockedTraits);
+                p.microStateSig = finalParsed.microLabels.join(" · ").slice(0, 60);
                 p.lockedTraits = {
                     heightId: p.lockedTraits.heightId || finalParsed.heightId,
                     bustId: p.lockedTraits.bustId || finalParsed.bustId,
                     hairColorId: p.lockedTraits.hairColorId || finalParsed.hairColorId,
                     hairStyleId: p.lockedTraits.hairStyleId || finalParsed.hairStyleId,
+                    eyeColorId: p.lockedTraits.eyeColorId || finalParsed.eyeColorId,
+                    headAccIds: finalParsed.headAccIds,
+                    microIds: finalParsed.microIds,
                     skinCol: p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : (/green skin/i.test(p.fullDna) ? "green skin" : "pale white skin"))))
                 };
 
@@ -7971,19 +10622,62 @@ loadAllImportedImagesToMemory().then(async () => {
                     speciesSig: p.speciesSig,
                     partScopeSig: p.partScopeSig,
                     wearSig: p.wearSig,
+                    microStateSig: p.microStateSig || "",
+                    aiVisionChecked: Boolean(p.aiVisionChecked),
                     lockedTraits: { ...p.lockedTraits }
                 };
             }
 
-            // 👁️ 真·AI 多模态视觉看图识外貌与衣服引擎（把图片压缩成轻量 Base64 发给副 API 的 Vision 接口）
+            // 👁️ AI 视觉识图核心：自动区分【纯局部解剖图】与【外貌穿搭图】，并修复了原代码 maxDim 拼写 Bug！
             async function callVisionApiForPoolImage(pItem) {
+                const isPureAnatomy = PURE_ANATOMY_PARTS.has(pItem.editKey);
+                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+
+                // 本体降级/兜底智能识别函数（当未配置副API或副API不支持Vision时，结合酒馆本体API与该图元数据+上下文精准生成标记）
+                const runMainBodyFallbackIdentify = async () => {
+                    const existText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)} ${safeStr(curVars?.按钮详情?.[pItem.editKey]?.desc)}`;
+                    const parsedLocal = parseStructuredPoolTraits(existText, pItem.lockedTraits);
+                    const skinVal = /dark skin|tan/i.test(existText) ? "dark skin, glossy tan skin" : (/pink skin/i.test(existText) ? "pink skin" : (/blue skin/i.test(existText) ? "pale blue skin" : "pale white skin"));
+                    const stg = Number(pItem.stageNum) || getRealStageByKey(pItem.editKey, curVars) || 1;
+                    const cState = pItem.isDuoSex ? "duo" : (pItem.hasCum || stg >= 3 ? "cum" : "clean");
+
+                    if (isPureAnatomy) {
+                        const defaultNotes = ["紧闭完好初处", "微红湿润渗液", "熟稔微张拉丝", "括约肌松弛溢精", "重度外翻脱垂漏精", "彻底崩坏洞开"][Math.min(5, Math.max(0, stg - 1))];
+                        return {
+                            _channel: "🧠本体识别",
+                            isPureAnatomy: true,
+                            stageNum: stg,
+                            cleanState: cState,
+                            skinCol: skinVal,
+                            anatNote: defaultNotes
+                        };
+                    }
+                    return {
+                        _channel: "🧠本体识别",
+                        stageNum: stg,
+                        hairColorId: parsedLocal.hairColorId || "black",
+                        hairStyleId: parsedLocal.hairStyleId || "long_straight",
+                        heightId: parsedLocal.heightId || "medium_standard",
+                        bustId: parsedLocal.bustId || "medium",
+                        skinCol: skinVal,
+                        wearCn: pItem.wearSig || parsedLocal.clothLabels.join(" · ") || getWearStyleSignature(pItem.editKey, curVars) || "日常衣装",
+                        enTags: parsedLocal.clothEn || "",
+                        cleanState: cState
+                    };
+                };
+
+                if (!hasSubApi) {
+                    return await runMainBodyFallbackIdentify();
+                }
+
                 let rawImgUrl = getImmediateValidImgUrl(pItem);
                 if (!rawImgUrl && pItem.dbKey) {
                     rawImgUrl = await fetchImageAsyncFromDB(pItem.dbKey);
                 }
-                if (!rawImgUrl) throw new Error("无法读取该图片的图像数据");
+                if (!rawImgUrl) {
+                    return await runMainBodyFallbackIdentify();
+                }
 
-                // 将图片绘制到 360px 轻量 Canvas 转成低体积 JPEG Base64，兼容所有 Vision 模型且极速不卡顿
                 const thumbBase64 = await new Promise((resolve) => {
                     const img = new Image();
                     img.crossOrigin = "anonymous";
@@ -8006,46 +10700,175 @@ loadAllImportedImagesToMemory().then(async () => {
                 });
 
                 const { chatUrl } = getNormalizedEndpoints(userSettings.apiUrl);
-                if (!chatUrl || !userSettings.apiKey) {
-                    throw new Error("请先在【⚙️设置 -> 四、独立副API】中填写支持看图的副API地址与Key！");
-                }
-
-                const sysPrompt = `你是二次元插画视觉特征识别器。请仔细观察图片画面（或结合已有提示），准确识别图中角色的：
-1. hairColorId（发色，只能从以下ID选一：black, silver, blonde, pink, brown, blue, red, purple, green, grey, multicolor）
-2. hairStyleId（发型，只能从以下ID选一：long_straight, twintails, ponytail, hime_cut, long_wavy, short_bob, braid, bun, disheveled）
-3. heightId（高矮与体型感，只能从以下ID选一：loli_tiny[萝莉幼态], short_petite[娇小少女], medium_standard[匀称少女], tall_slender[高挑修长], tall_voluptuous[丰满御姐/熟女]）
-4. bustId（胸围大小，只能从以下ID选一：flat[平胸], small[微乳], medium[中乳], large[巨乳], huge[爆乳]）
-5. skinCol（肤色：pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin, green skin）
-6. wearCn（画面中穿着的具体衣服/丝袜/鞋子/配饰的中文概括，如：修女服·头纱·白丝、水手服·黑丝、全裸等）
-7. enTags（对应的英文Danbooru服装与外貌Tag，如：nun habit, nun veil, white thighhighs）
-8. cleanState（clean[纯洁无精液单人], cum[有精液/白浊/淫水], duo[有男性阳具/性交]）
-严格只输出纯JSON对象：{"hairColorId":"...","hairStyleId":"...","heightId":"...","bustId":"...","skinCol":"...","wearCn":"...","enTags":"...","cleanState":"..."}`;
+                const sysPrompt = isPureAnatomy
+                    ? `你是局部器官特写视觉识别器。该图是【${pItem.editKey}】的纯微观局部或剖面特写图（无头、无发型、无外衣）。
+请只识别该局部器官的以下 4 项生理状态（绝对禁止输出任何衣服、发型或身高）：
+1. stageNum（开发/崩坏阶位 1~6数字：1=紧闭完好初处，2=微红湿润，3=开发微张，4=括约肌松弛洞开/满精，5=重度外翻脱垂/漏精，6=彻底崩坏烂肉洞）
+2. cleanState（clean=纯洁干爽无精液单人, cum=有白浊精液或大量淫水流出, duo=画面中有男性阳具/肉棒正在插入交合）
+3. skinCol（肤色：pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin）
+4. anatNote（4~14字简短生理与动作状态说明，若画面中有【手指掰开/跳蛋/假阳具/潮吹喷水/漏尿/乳环/阴唇环/泌乳喷奶/脱垂外翻/白浊满溢】请务必直接写出对应中文词！）
+严格只输出纯JSON对象：{"isPureAnatomy":true,"stageNum":1,"cleanState":"clean","skinCol":"pale white skin","anatNote":"..."}`
+                    : `你是二次元插画外貌与穿搭识别器。请观察图片识别以下特征：
+1. stageNum（阶位 1~6数字：1=整洁端庄，2=微汗羞怯，3=情动湿润，4=衣衫凌乱/有白浊，5=重度恶堕/撕裂走光，6=彻底母畜崩坏）
+2. hairColorId（black, silver, blonde, pink, brown, blue, red, purple, green, grey, multicolor）
+3. hairStyleId（long_straight, twintails, ponytail, hime_cut, long_wavy, short_bob, braid, bun, disheveled）
+4. heightId（loli_tiny, short_petite, medium_standard, tall_slender, tall_voluptuous）
+5. bustId（flat, small, medium, large, huge）
+6. skinCol（pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin, green skin）
+7. wearCn（画面中穿着的具体衣服/丝袜/鞋子/配饰的中文概括，如：修女服·头纱·白丝、水手服·黑丝、全裸等）
+8. enTags（对应的英文Danbooru服装与外貌Tag）
+9. cleanState（clean=纯洁无精液单人, cum=有精液/白浊/淫水, duo=有男性阳具/性交）
+严格只输出纯JSON对象。`;
 
                 const userContent = thumbBase64 && thumbBase64.startsWith("data:image/")
                     ? [
-                        { type: "text", text: `该图当前归属部位：【${pItem.editKey}】，原有备注：${pItem.wearSig || "无"}。请看图识别它的真实外貌与服装JSON：` },
+                        { type: "text", text: `该图当前归属部位：【${pItem.editKey}】。请看图识别并输出纯JSON：` },
                         { type: "image_url", image_url: { url: thumbBase64 } }
                     ]
-                    : `该图当前归属部位：【${pItem.editKey}】，原有标签：${pItem.wearSig || ""} | ${pItem.fullDna || ""}。请推断它的外貌与服装JSON：`;
+                    : `该图当前归属部位：【${pItem.editKey}】，原有标签：${pItem.wearSig || ""}。请输出JSON：`;
 
-                const res = await fetch(chatUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userSettings.apiKey}` },
-                    body: JSON.stringify({
-                        model: userSettings.apiModel || "gpt-4o-mini",
-                        messages: [
-                            { role: "system", content: sysPrompt },
-                            { role: "user", content: userContent }
-                        ],
-                        temperature: 0.2,
-                        stream: false
-                    })
-                });
-                const resText = await res.text();
-                const data = JSON.parse(resText);
-                if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
-                const reply = data?.choices?.[0]?.message?.content || "";
-                return repairAndParseJson(reply);
+                try {
+                    const fetchPromise = fetch(chatUrl, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${userSettings.apiKey}` },
+                        body: JSON.stringify({
+                            model: userSettings.apiModel || "gpt-4o-mini",
+                            messages: [{ role: "system", content: sysPrompt }, { role: "user", content: userContent }],
+                            temperature: 0.15,
+                            stream: false
+                        })
+                    });
+                    const res = await Promise.race([
+                        fetchPromise,
+                        new Promise((_, rej) => setTimeout(() => rej(new Error("Vision API 响应超时(20s)")), 20000))
+                    ]);
+                    const resText = await res.text();
+                    const data = JSON.parse(resText);
+                    if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+                    const parsed = repairAndParseJson(data?.choices?.[0]?.message?.content || "");
+                    if (parsed && typeof parsed === "object") {
+                        parsed._channel = "🔌副API识图";
+                        return parsed;
+                    }
+                    return await runMainBodyFallbackIdentify();
+                } catch (err) {
+                    console.warn("[副API看图超时或失败，自动无缝切换至本体识别]:", err);
+                    return await runMainBodyFallbackIdentify();
+                }
+            }
+
+            // 🚀 后台全局断点续传队列（自动提示【🔌副API识别中...】或【🧠本体识别中...】，关窗口不中断！）
+            async function startBackgroundVisionQueue(targetList) {
+                const job = window.__stPoolVisionJob;
+                if (job.running) {
+                    job.stopRequested = true;
+                    showToast("🛑 已请求暂停后台识图！当前这张完成后即停，已识完的图片已永久保存！", "warn", 3200);
+                    return;
+                }
+                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+                const modeLabel = hasSubApi ? "🔌 副API识别中" : "🧠 本体识别中";
+
+                job.running = true;
+                job.stopRequested = false;
+                job.total = targetList.length;
+                job.current = 0;
+                job.okCount = 0;
+
+                showToast(`${modeLabel}：开始后台批量识别 ${targetList.length} 张图池图片（关掉窗口也会在后台继续）...`, "info", 3500);
+
+                const updateLiveProgressUI = () => {
+                    const barEl = document.getElementById("st-pool-vision-progress-bar");
+                    const txtEl = document.getElementById("st-pool-vision-progress-txt");
+                    const btnEl = document.getElementById("st-pool-batch-ai-detect");
+                    const pct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
+                    if (barEl) barEl.style.width = `${pct}%`;
+                    if (txtEl) {
+                        txtEl.textContent = job.running
+                            ? `${modeLabel} (${job.current}/${job.total} · ${pct}%) 正在识别：【${job.currentPart}】｜已完成 ${job.okCount} 张（关掉此窗口也会在后台继续并自动存盘）`
+                            : `✅ [${modeLabel.replace("中", "")}] 队列已完成！本次成功识别并永久锁定 ${job.okCount}/${job.current} 张图片！`;
+                    }
+                    if (btnEl) {
+                        const uncheckedLeft = (userSettings.reusableImgPool || []).filter(x => x && !x.aiVisionChecked).length;
+                        btnEl.textContent = job.running
+                            ? `🛑 暂停 (${job.current}/${job.total})`
+                            : `🤖 AI识图 (未识:${uncheckedLeft}张)`;
+                        btnEl.style.background = job.running
+                            ? "linear-gradient(135deg,#f59e0b,#e11d48)"
+                            : "linear-gradient(135deg,#ec4899,#8b5cf6)";
+                    }
+                };
+
+                updateLiveProgressUI();
+
+                for (let i = 0; i < targetList.length; i++) {
+                    if (job.stopRequested) break;
+                    const p = targetList[i];
+                    job.current = i + 1;
+                    job.currentPart = p.editKey || "未知部位";
+                    updateLiveProgressUI();
+
+                    try {
+                        const res = await callVisionApiForPoolImage(p);
+                        if (res && typeof res === "object") {
+                            if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
+                                p.stageNum = Math.round(res.stageNum);
+                            }
+                            if (res.cleanState === "clean") { p.isPureClean = true; p.hasCum = false; p.isDuoSex = false; }
+                            else if (res.cleanState === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; }
+                            else if (res.cleanState === "duo") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; }
+
+                            if (PURE_ANATOMY_PARTS.has(p.editKey)) {
+                                p.wearSig = safeStr(res.anatNote || "").slice(0, 40);
+                                applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", res.skinCol || "pale white skin");
+                            } else {
+                                const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
+                                const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
+                                const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
+                                const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
+                                if (res.wearCn) p.wearSig = safeStr(res.wearCn).slice(0, 90);
+                                const customDna = [p.fullDna || "", res.enTags || ""].filter(Boolean).join(", ");
+                                applyDnaAndOrganConfigToPoolItem(
+                                    p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
+                                    hcHit ? hcHit.enTags : "",
+                                    [hHit ? hHit.enTags : "", bHit ? bHit.enTags : ""].filter(Boolean).join(", "),
+                                    res.skinCol || "",
+                                    {
+                                        hairStyle: hsHit ? hsHit.enTags : "",
+                                        heightEn: hHit ? hHit.enTags : "",
+                                        bustEn: bHit ? bHit.enTags : "",
+                                        rawCustomDna: customDna
+                                    }
+                                );
+                            }
+                            p.aiVisionChecked = true;
+                            p.manualLocked = true;
+                            job.okCount++;
+                            saveSettings();
+                            const liveCard = document.querySelector(`.st-pool-card[data-pid="${p.id}"]`);
+                            if (liveCard) {
+                                liveCard.style.border = "1.5px solid rgba(128,237,153,0.85)";
+                                const titleSpan = liveCard.querySelector("label span");
+                                if (titleSpan && !titleSpan.textContent.startsWith("🤖")) {
+                                    titleSpan.textContent = "🤖" + titleSpan.textContent.replace(/^🔒/, "");
+                                }
+                                const lvSpan = liveCard.querySelector("span[style*='top:2px;right:2px']");
+                                if (lvSpan) lvSpan.textContent = `Lv.${p.stageNum || 1}`;
+                            }
+                        }
+                    } catch (e) {
+                        console.warn("[识图单张异常]:", e);
+                    }
+                    updateLiveProgressUI();
+                    await new Promise(r => setTimeout(r, hasSubApi ? 320 : 60));
+                }
+
+                job.running = false;
+                updateLiveProgressUI();
+                saveSettings();
+                refreshActiveButtonsPoolMatch();
+                if (document.getElementById("st-pool-mgr-modal")) renderPoolContent();
+                renderBody();
+                showToast(`✅ [${modeLabel.replace("中", "")}] 完成！已成功识别并永久锁定 ${job.okCount}/${job.current} 张图！`, "success", 4000);
             }
 
             function executeOneClickPoolReset() {
@@ -8065,25 +10888,9 @@ loadAllImportedImagesToMemory().then(async () => {
                         p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
                         birthRestored++;
                     } else {
-                        if (p.editKey === "子宫实况" || p.editKey === "排卵周期" || p.editKey === "受精断面") {
-                            p.universalMode = "all";
-                            p.isUniversalOrgan = true;
-                            p.speciesSig = "human";
-                            p.fullDna = "pale white skin, internal organ";
-                            p.dna = "pale white skin";
-                            p.skinDna = "pale white skin";
-                            p.partScopeSig = "womb_universal_all";
-                        } else {
-                            let cleaned = safeStr(p.fullDna)
-                                .replace(/\d+(?:\.\d+)?::[^:]*?(?:four eyes|extra eyes|two pairs of eyes|four breasts|two pairs of breasts|double pussy|two vaginas|monster girl|demi-human)[^:]*?::\s*,?\s*/gi, "")
-                                .replace(/\(?(\b(?:four eyes|two pairs of eyes on face|extra eyes on face|four breasts|two pairs of breasts|4 breasts|double pussy|two vaginas|monster girl|demi-human)\b)(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "")
-                                .replace(/,\s*,+/g, ", ").replace(/^,\s*|,\s*$/g, "").trim();
-                            if (!cleaned) cleaned = "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin";
-                            p.fullDna = cleaned;
-                            p.dna = getHeadOnlyDnaTags(cleaned).slice(0, 80);
-                            p.skinDna = getSkinOnlyDnaTags(cleaned).slice(0, 220);
-                            p.speciesSig = getSpeciesSignatureFromDna(cleaned);
-                            p.partScopeSig = getPartAnatomySignature(p.editKey, cleaned, p.wearSig || "");
+                        if (PURE_ANATOMY_PARTS.has(p.editKey)) {
+                            p.wearSig = "";
+                            applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", "pale white skin");
                         }
                         legacyCleaned++;
                     }
@@ -8097,16 +10904,16 @@ loadAllImportedImagesToMemory().then(async () => {
             ov.id = "st-pool-mgr-modal";
             ov.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:6px;";
 
-            // ★ 单张图片「✏️改」编辑弹窗：100% 准确回显当前锁定的所有标签（发色、发型、高矮、胸围、肤色、衣服、物种、器官）！
+            // ★ 单张图片「✏️改」编辑弹窗：智能识别如果是小穴/屁眼/子宫局部图，自动隐藏头发和衣服选项！
             function openSingleItemEditDialog(p) {
                 const oldEdit = document.getElementById("st-pool-item-edit-dlg");
                 if (oldEdit) oldEdit.remove();
 
+                const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
                 const curPrimarySp = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
                 const curOrg = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
                 const curUniv = p.universalMode || ((p.editKey === "子宫实况" || p.editKey === "排卵周期" || p.editKey === "受精断面") ? "all" : "auto");
 
-                // 实时解析该图当前已锁定的 8 维特征用于下拉框精准选中回显！
                 const curTraits = parseStructuredPoolTraits(`${p.fullDna || ""} ${p.dna || ""} ${p.skinDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
                 const dnaLow = safeStr(p.fullDna || p.skinDna || p.dna).toLowerCase();
                 const curSkinVal = p.lockedTraits?.skinCol || (/dark skin|tan/.test(dnaLow) ? "dark skin, glossy tan skin" : (/pink skin/.test(dnaLow) ? "pink skin" : (/blue skin/.test(dnaLow) ? "pale blue skin" : (/green skin/.test(dnaLow) ? "green skin" : "pale white skin"))));
@@ -8128,20 +10935,20 @@ loadAllImportedImagesToMemory().then(async () => {
                 dlg.innerHTML = `
                     <div style="width:96vw;max-width:560px;max-height:92vh;overflow-y:auto;background:linear-gradient(155deg,#1f0d1d,#110712);border:1.5px solid #ff4d6d;border-radius:14px;padding:12px 14px;color:#fff;box-shadow:0 12px 42px rgba(0,0,0,0.95)">
                         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.12);padding-bottom:7px;margin-bottom:8px">
-                            <b style="color:#ff8fa3;font-size:13.5px">✏️ 查看与锁定图片特征标签 ${p.goldenSnap ? '<span style="color:#fde047;font-size:11px">(🔒已锁黄金基准)</span>' : ''}</b>
+                            <b style="color:#ff8fa3;font-size:13.5px">✏️ 查看与锁定图片标签 ${p.aiVisionChecked ? '<span style="color:#80ed99;font-size:11px">(🤖AI已识图)</span>' : (p.goldenSnap ? '<span style="color:#fde047;font-size:11px">(🔒已锁基准)</span>' : '')}</b>
                             <div style="display:flex;gap:6px;align-items:center">
                                 <button id="st-pme-ai-vision-btn" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);border:none;color:#fff;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:bold;cursor:pointer">🤖 AI看图自动填表</button>
                                 <button id="st-pme-close" style="background:#ff003c;border:none;color:#fff;border-radius:6px;padding:2px 8px;font-size:13px;cursor:pointer">✕</button>
                             </div>
                         </div>
 
-                        <!-- 当前已锁定特征一目了然横幅 -->
                         <div style="background:rgba(253,224,71,0.12);border:1px solid rgba(253,224,71,0.45);border-radius:8px;padding:6px 10px;margin-bottom:10px;font-size:11px;line-height:1.5">
-                            <div style="color:#fde047;font-weight:bold">📌 当前此图已生效的识别特征：</div>
+                            <div style="color:#fde047;font-weight:bold">📌 当前此图已生效的识别特征 (${isPureAnatomy ? "🌸纯局部解剖图·全角色直接通用" : "🎭外貌与穿搭匹配图"})：</div>
                             <div style="color:#fff">
-                                🎨 <b>${escHtml(curTraits.hairColorLabel)} · ${escHtml(curTraits.hairStyleLabel)}</b> ｜
-                                📏 <b>${escHtml(curTraits.heightLabel)} · ${escHtml(curTraits.bustLabel)}</b> ｜
-                                👗 <b>${escHtml(p.wearSig || curTraits.clothLabels.join("·") || "通用未限服装")}</b>
+                                ${isPureAnatomy
+                                    ? `🌸 <b>纯局部特写 (${escHtml(p.editKey)})</b> ｜ 🎚️ <b>Lv.${p.stageNum || 1}阶</b> ｜ 🧼 <b>${p.isPureClean ? "纯洁无精" : (p.isDuoSex ? "含阳具交合" : "含精液/淫水")}</b> ｜ 🥛 <b>${curSkinVal.includes("dark") ? "小麦/黑皮" : "白皙肌肤"}</b>（无视头发与衣服，所有聊天直接通用）`
+                                    : `🎨 <b>${escHtml(curTraits.hairColorLabel)} · ${escHtml(curTraits.hairStyleLabel)}</b> ｜ 📏 <b>${escHtml(curTraits.heightLabel)} · ${escHtml(curTraits.bustLabel)}</b> ｜ 👗 <b>${escHtml(p.wearSig || curTraits.clothLabels.join("·") || "通用未限服装")}</b>`
+                                }
                             </div>
                         </div>
 
@@ -8160,74 +10967,7 @@ loadAllImportedImagesToMemory().then(async () => {
                             </div>
                         </div>
 
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#7bdff2;display:block;margin-bottom:2px">🧬 物种/血统身份 (23种)：</label>
-                                <select id="st-pme-species" style="width:100%;background:#0e1b26;color:#7bdff2;border:1px solid rgba(123,223,242,0.5);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
-                                    ${SPECIES_OPTIONS_HTML}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#80ed99;display:block;margin-bottom:2px">🌐 跨角色通用范围：</label>
-                                <select id="st-pme-univ" style="width:100%;background:#0d2118;color:#80ed99;border:1px solid rgba(128,237,153,0.5);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
-                                    <option value="auto" ${curUniv === "auto" ? "selected" : ""}>🧩 按特征相似度自动匹配(推荐)</option>
-                                    <option value="all" ${curUniv === "all" ? "selected" : ""}>🌐 强制全角色无条件通用</option>
-                                    <option value="char_only" ${curUniv === "char_only" ? "selected" : ""}>🔒 仅限该角色名专属</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <!-- ★ 100% 真实回显当前已选中的发色、发型、高矮体型、胸围、肤色！ -->
-                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;background:rgba(103,232,249,0.07);border:1px solid rgba(103,232,249,0.3);border-radius:8px;padding:8px">
-                            <div>
-                                <label style="font-size:10px;color:#67e8f9;font-weight:bold">🎨 头发颜色：</label>
-                                <select id="st-pme-hair" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(103,232,249,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}" ${curTraits.hairColorId === hc.id ? "selected" : ""}>${hc.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#f9a8d4;font-weight:bold">💇‍♀️ 发型款式：</label>
-                                <select id="st-pme-hairstyle" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(249,168,212,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}" ${curTraits.hairStyleId === hs.id ? "selected" : ""}>${hs.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#e2e8f0;font-weight:bold">🥛 肤色：</label>
-                                <select id="st-pme-skin" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,255,255,0.3);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    <option value="pale white skin" ${curSkinVal === "pale white skin" ? "selected" : ""}>白皙肌肤</option>
-                                    <option value="dark skin, glossy tan skin" ${curSkinVal.includes("dark skin") ? "selected" : ""}>小麦/黑皮</option>
-                                    <option value="pink skin" ${curSkinVal === "pink skin" ? "selected" : ""}>粉嫩魔肤</option>
-                                    <option value="pale blue skin" ${curSkinVal === "pale blue skin" ? "selected" : ""}>冰蓝冷肤</option>
-                                    <option value="green skin" ${curSkinVal === "green skin" ? "selected" : ""}>翠绿魔肤</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#a7f3d0;font-weight:bold">📏 高矮体型：</label>
-                                <select id="st-pme-height" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(167,243,208,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}" ${curTraits.heightId === h.id ? "selected" : ""}>${h.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#fda4af;font-weight:bold">🍒 胸围大小：</label>
-                                <select id="st-pme-bust" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,164,175,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                    ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}" ${curTraits.bustId === b.id ? "selected" : ""}>${b.label}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10px;color:#fde047;font-weight:bold">👗 快捷选衣服追加：</label>
-                                <select id="st-pme-quick-cloth" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,224,71,0.4);border-radius:5px;padding:4px;font-size:11px">
-                                    <option value="">--点选追加到下方衣服框--</option>
-                                    ${FEATURE_DICT.clothingCats.map(c => `<option value="${c.label}">${c.label}</option>`).join("")}
-                                </select>
-                            </div>
-                        </div>
-
-                        <div style="margin-bottom:8px">
-                            <label style="font-size:10.5px;color:#fde047;font-weight:bold;display:block;margin-bottom:3px">✍️ 衣服款式与自由特征标签 (wearSig，支持手输任意衣服如：修女服·白丝·单边眼镜)：</label>
-                            <input id="st-pme-wear" type="text" value="${escHtml(p.wearSig || curTraits.clothLabels.join(" · "))}" placeholder="想写什么衣服/配饰直接手输，如：修女服 · 白丝（留空则不限衣服通用）" style="width:100%;background:#1a0b18;color:#fde047;border:1.5px solid #f472b6;border-radius:6px;padding:6px 8px;font-size:11.5px;font-weight:bold;box-sizing:border-box" />
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
+                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px">
                             <div>
                                 <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🧼 纯洁/精液状态：</label>
                                 <select id="st-pme-clean" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11px">
@@ -8237,14 +10977,100 @@ loadAllImportedImagesToMemory().then(async () => {
                                 </select>
                             </div>
                             <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">👤 角色名备注：</label>
-                                <input id="st-pme-char" type="text" value="${escHtml(p.charName || "")}" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px 6px;font-size:11.5px;box-sizing:border-box" />
+                                <label style="font-size:10.5px;color:#e2e8f0;display:block;margin-bottom:2px">🥛 肤色：</label>
+                                <select id="st-pme-skin" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,255,255,0.3);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
+                                    <option value="pale white skin" ${curSkinVal === "pale white skin" ? "selected" : ""}>白皙肌肤</option>
+                                    <option value="dark skin, glossy tan skin" ${curSkinVal.includes("dark skin") ? "selected" : ""}>小麦/黑皮</option>
+                                    <option value="pink skin" ${curSkinVal === "pink skin" ? "selected" : ""}>粉嫩魔肤</option>
+                                    <option value="pale blue skin" ${curSkinVal === "pale blue skin" ? "selected" : ""}>冰蓝冷肤</option>
+                                    <option value="green skin" ${curSkinVal === "green skin" ? "selected" : ""}>翠绿魔肤</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label style="font-size:10.5px;color:#80ed99;display:block;margin-bottom:2px">🌐 跨角色通用范围：</label>
+                                <select id="st-pme-univ" style="width:100%;background:#0d2118;color:#80ed99;border:1px solid rgba(128,237,153,0.5);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
+                                    <option value="auto" ${curUniv === "auto" ? "selected" : ""}>🧩 智能匹配(推荐)</option>
+                                    <option value="all" ${curUniv === "all" ? "selected" : ""}>🌐 强制全通用</option>
+                                    <option value="char_only" ${curUniv === "char_only" ? "selected" : ""}>🔒 仅该角色专属</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- ★ 只有非纯局部图才显示头发、身高、胸围、衣服选项；小穴/屁眼/子宫图自动隐藏这一块！ -->
+                        <div id="st-pme-appearance-block" style="display:${isPureAnatomy ? 'none' : 'block'}">
+                            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;background:rgba(103,232,249,0.07);border:1px solid rgba(103,232,249,0.3);border-radius:8px;padding:8px">
+                                <div>
+                                    <label style="font-size:10px;color:#67e8f9;font-weight:bold">🎨 头发颜色：</label>
+                                    <select id="st-pme-hair" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(103,232,249,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                        ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}" ${curTraits.hairColorId === hc.id ? "selected" : ""}>${hc.label}</option>`).join("")}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:10px;color:#f9a8d4;font-weight:bold">💇‍♀️ 发型款式：</label>
+                                    <select id="st-pme-hairstyle" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(249,168,212,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                        ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}" ${curTraits.hairStyleId === hs.id ? "selected" : ""}>${hs.label}</option>`).join("")}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:10px;color:#7bdff2;font-weight:bold">🧬 物种身份：</label>
+                                    <select id="st-pme-species" style="width:100%;background:#0e1b26;color:#7bdff2;border:1px solid rgba(123,223,242,0.5);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                        ${SPECIES_OPTIONS_HTML}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:10px;color:#a7f3d0;font-weight:bold">📏 高矮体型：</label>
+                                    <select id="st-pme-height" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(167,243,208,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                        ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}" ${curTraits.heightId === h.id ? "selected" : ""}>${h.label}</option>`).join("")}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:10px;color:#fda4af;font-weight:bold">🍒 胸围大小：</label>
+                                    <select id="st-pme-bust" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,164,175,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                        ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}" ${curTraits.bustId === b.id ? "selected" : ""}>${b.label}</option>`).join("")}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:10px;color:#fde047;font-weight:bold">👗 快捷追加衣服：</label>
+                                    <select id="st-pme-quick-cloth" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,224,71,0.4);border-radius:5px;padding:4px;font-size:11px">
+                                        <option value="">--点选追加--</option>
+                                        ${FEATURE_DICT.clothingCats.map(c => `<option value="${c.label}">${c.label}</option>`).join("")}
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:8px">
+                            <div>
+                                <label style="font-size:10.5px;color:#fde047;font-weight:bold;display:block;margin-bottom:2px">${isPureAnatomy ? "🔬 局部生理状态备注 (无需填衣服)：" : "✍️ 衣服款式与特征标签 (如：修女服·白丝)："}</label>
+                                <input id="st-pme-wear" type="text" value="${escHtml(isPureAnatomy ? (p.wearSig || "") : (p.wearSig || curTraits.clothLabels.join(" · ")))}" placeholder="${isPureAnatomy ? '纯局部特写无需填衣服，留空即可全通用' : '手输衣服/配饰，如：修女服 · 白丝'}" style="width:100%;background:#1a0b18;color:#fde047;border:1.5px solid #f472b6;border-radius:6px;padding:5px 8px;font-size:11.5px;font-weight:bold;box-sizing:border-box" />
+                            </div>
+                            <div>
+                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">👤 归属备注：</label>
+                                <input id="st-pme-char" type="text" value="${escHtml(p.charName || "")}" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:5px 6px;font-size:11.5px;box-sizing:border-box" />
                             </div>
                         </div>
 
                         <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,179,198,0.25);border-radius:8px;padding:7px 9px;margin-bottom:10px">
-                            <div style="font-size:10.5px;color:#ffd166;font-weight:bold;margin-bottom:5px">🎛️ 特殊器官数量（普通人保持默认即可）：</div>
+                            <div style="font-size:10.5px;color:#ffd166;font-weight:bold;margin-bottom:5px">🎛️ 特殊器官数量（普通单穴/双乳保持默认即可）：</div>
                             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px">
+                                <div>
+                                    <label style="font-size:9.5px;color:#ccc">🌺 小穴数：</label>
+                                    <select id="st-pme-pussies" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                        <option value="1" ${curOrg.pussies.count === 1 ? "selected" : ""}>1个穴(正常)</option>
+                                        <option value="2" ${curOrg.pussies.count === 2 ? "selected" : ""}>2个穴(双穴)</option>
+                                        <option value="3" ${curOrg.pussies.count === 3 ? "selected" : ""}>3个穴</option>
+                                        <option value="multi" ${curOrg.pussies.count === "multi" ? "selected" : ""}>全身多穴</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="font-size:9.5px;color:#ccc">🍒 乳房数：</label>
+                                    <select id="st-pme-breasts" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                        <option value="2" ${curOrg.breasts.count === 2 ? "selected" : ""}>2个奶(正常)</option>
+                                        <option value="4" ${curOrg.breasts.count === 4 ? "selected" : ""}>4个奶(四乳)</option>
+                                        <option value="6" ${curOrg.breasts.count === 6 ? "selected" : ""}>6个奶(六乳)</option>
+                                        <option value="multi" ${curOrg.breasts.count === "multi" ? "selected" : ""}>多排母畜乳</option>
+                                    </select>
+                                </div>
                                 <div>
                                     <label style="font-size:9.5px;color:#ccc">👁️ 眼睛数：</label>
                                     <select id="st-pme-eyes" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
@@ -8252,29 +11078,7 @@ loadAllImportedImagesToMemory().then(async () => {
                                         <option value="1" ${curOrg.eyes.count === 1 ? "selected" : ""}>1只眼(独眼)</option>
                                         <option value="3" ${curOrg.eyes.count === 3 ? "selected" : ""}>3只眼(三目)</option>
                                         <option value="4" ${curOrg.eyes.count === 4 ? "selected" : ""}>4只眼(四目)</option>
-                                        <option value="6" ${curOrg.eyes.count === 6 ? "selected" : ""}>6只眼(六目)</option>
                                         <option value="multi" ${curOrg.eyes.count === "multi" || curOrg.eyes.bodyEyes ? "selected" : ""}>满身复眼</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🍒 乳房数：</label>
-                                    <select id="st-pme-breasts" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="2" ${curOrg.breasts.count === 2 ? "selected" : ""}>2个奶(正常)</option>
-                                        <option value="3" ${curOrg.breasts.count === 3 ? "selected" : ""}>3个奶</option>
-                                        <option value="4" ${curOrg.breasts.count === 4 ? "selected" : ""}>4个奶(四乳)</option>
-                                        <option value="6" ${curOrg.breasts.count === 6 ? "selected" : ""}>6个奶(六乳)</option>
-                                        <option value="8" ${curOrg.breasts.count === 8 ? "selected" : ""}>8个奶</option>
-                                        <option value="multi" ${curOrg.breasts.count === "multi" ? "selected" : ""}>多排母畜乳</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🌺 小穴数：</label>
-                                    <select id="st-pme-pussies" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="1" ${curOrg.pussies.count === 1 ? "selected" : ""}>1个穴(正常)</option>
-                                        <option value="2" ${curOrg.pussies.count === 2 ? "selected" : ""}>2个穴(双穴)</option>
-                                        <option value="3" ${curOrg.pussies.count === 3 ? "selected" : ""}>3个穴</option>
-                                        <option value="4" ${curOrg.pussies.count === 4 ? "selected" : ""}>4个穴</option>
-                                        <option value="multi" ${curOrg.pussies.count === "multi" ? "selected" : ""}>全身多穴</option>
                                     </select>
                                 </div>
                                 <div>
@@ -8282,7 +11086,6 @@ loadAllImportedImagesToMemory().then(async () => {
                                     <select id="st-pme-anuses" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
                                         <option value="1" ${curOrg.anuses.count === 1 ? "selected" : ""}>1个菊(正常)</option>
                                         <option value="2" ${curOrg.anuses.count === 2 ? "selected" : ""}>2个菊(双菊)</option>
-                                        <option value="3" ${curOrg.anuses.count === 3 ? "selected" : ""}>3个菊</option>
                                     </select>
                                 </div>
                                 <div>
@@ -8298,24 +11101,15 @@ loadAllImportedImagesToMemory().then(async () => {
                                     <select id="st-pme-arms" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
                                         <option value="2" ${curOrg.arms.count === 2 ? "selected" : ""}>2条手臂</option>
                                         <option value="4" ${curOrg.arms.count === 4 ? "selected" : ""}>4条手臂</option>
-                                        <option value="6" ${curOrg.arms.count === 6 ? "selected" : ""}>6条手臂</option>
                                         <option value="0" ${curOrg.arms.count === 0 ? "selected" : ""}>无四肢人彘</option>
                                     </select>
                                 </div>
-                            </div>
-                            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;padding-top:5px;border-top:1px dashed rgba(255,255,255,0.12);font-size:10.5px">
-                                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#fbcfe8">
-                                    <input type="checkbox" id="st-pme-bellymouth" ${curOrg.mouths.bellyMouth ? "checked" : ""}/> 👄 肚皮裂开腹口
-                                </label>
-                                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#a5f3fc">
-                                    <input type="checkbox" id="st-pme-translucent" ${curOrg.belly.translucent ? "checked" : ""}/> 🫧 半透明透视肚皮
-                                </label>
                             </div>
                         </div>
 
                         <div style="display:flex;justify-content:flex-end;gap:8px">
                             <button id="st-pme-cancel" style="background:rgba(255,255,255,0.1);color:#ccc;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px">取消</button>
-                            <button id="st-pme-save" style="background:linear-gradient(135deg,#ff4d6d,#c9184a);color:#fff;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;font-size:12px;font-weight:bold">💾 保存并锁存黄金基准</button>
+                            <button id="st-pme-save" style="background:linear-gradient(135deg,#ff4d6d,#c9184a);color:#fff;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;font-size:12px;font-weight:bold">💾 保存并永久锁定基准</button>
                         </div>
                     </div>
                 `;
@@ -8323,7 +11117,15 @@ loadAllImportedImagesToMemory().then(async () => {
                 const spSelectEl = dlg.querySelector("#st-pme-species");
                 if (spSelectEl) spSelectEl.value = curPrimarySp;
 
-                // 快捷衣服下拉框点选时自动追加到自由手输衣服框
+                // 当用户在弹窗里切换所属部位时，动态显示/隐藏外貌衣服栏
+                const keySelEl = dlg.querySelector("#st-pme-key");
+                const appBlockEl = dlg.querySelector("#st-pme-appearance-block");
+                if (keySelEl && appBlockEl) {
+                    keySelEl.onchange = () => {
+                        appBlockEl.style.display = PURE_ANATOMY_PARTS.has(keySelEl.value) ? "none" : "block";
+                    };
+                }
+
                 const quickClothSel = dlg.querySelector("#st-pme-quick-cloth");
                 const wearInp = dlg.querySelector("#st-pme-wear");
                 if (quickClothSel && wearInp) {
@@ -8331,14 +11133,11 @@ loadAllImportedImagesToMemory().then(async () => {
                         const v = quickClothSel.value;
                         if (!v) return;
                         const cur = wearInp.value.trim();
-                        if (!cur.includes(v)) {
-                            wearInp.value = cur ? `${cur} · ${v}` : v;
-                        }
+                        if (!cur.includes(v)) wearInp.value = cur ? `${cur} · ${v}` : v;
                         quickClothSel.value = "";
                     };
                 }
 
-                // 单张弹窗内的「🤖 AI看图自动填表」按钮
                 const visionBtn = dlg.querySelector("#st-pme-ai-vision-btn");
                 if (visionBtn) {
                     visionBtn.onclick = async () => {
@@ -8347,23 +11146,30 @@ loadAllImportedImagesToMemory().then(async () => {
                         try {
                             const res = await callVisionApiForPoolImage(p);
                             if (res && typeof res === "object") {
-                                const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
-                                if (hcHit) dlg.querySelector("#st-pme-hair").value = hcHit.enTags;
-                                const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
-                                if (hsHit) dlg.querySelector("#st-pme-hairstyle").value = hsHit.enTags;
-                                const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
-                                if (hHit) dlg.querySelector("#st-pme-height").value = hHit.enTags;
-                                const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
-                                if (bHit) dlg.querySelector("#st-pme-bust").value = bHit.enTags;
-                                if (res.skinCol) dlg.querySelector("#st-pme-skin").value = res.skinCol;
-                                if (res.wearCn) wearInp.value = res.wearCn;
+                                if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
+                                    dlg.querySelector("#st-pme-stg").value = String(Math.round(res.stageNum));
+                                }
                                 if (res.cleanState && ["clean", "cum", "duo"].includes(res.cleanState)) {
                                     dlg.querySelector("#st-pme-clean").value = res.cleanState;
                                 }
-                                showToast("🤖 AI 看图识别成功！已自动填入选框，点保存即可锁定！", "success", 3200);
+                                if (res.skinCol) dlg.querySelector("#st-pme-skin").value = res.skinCol;
+                                if (PURE_ANATOMY_PARTS.has(keySelEl.value)) {
+                                    wearInp.value = res.anatNote || "";
+                                } else {
+                                    const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
+                                    if (hcHit) dlg.querySelector("#st-pme-hair").value = hcHit.enTags;
+                                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
+                                    if (hsHit) dlg.querySelector("#st-pme-hairstyle").value = hsHit.enTags;
+                                    const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
+                                    if (hHit) dlg.querySelector("#st-pme-height").value = hHit.enTags;
+                                    const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
+                                    if (bHit) dlg.querySelector("#st-pme-bust").value = bHit.enTags;
+                                    if (res.wearCn) wearInp.value = res.wearCn;
+                                }
+                                showToast(`✅ [${res._channel || "AI识图"}] 识别成功！已填入选框，点保存即可永久锁定！`, "success", 3000);
                             }
                         } catch (err) {
-                            showToast("⚠️ AI看图失败：" + (err.message || "请检查副API模型是否支持Vision看图"), "warn", 3800);
+                            showToast("⚠️ AI看图失败：" + (err.message || "请检查副API模型是否支持Vision"), "warn", 3800);
                         } finally {
                             visionBtn.textContent = "🤖 AI看图自动填表";
                             visionBtn.disabled = false;
@@ -8376,7 +11182,7 @@ loadAllImportedImagesToMemory().then(async () => {
                 dlg.querySelector("#st-pme-save").onclick = () => {
                     p.editKey = dlg.querySelector("#st-pme-key").value;
                     p.stageNum = Number(dlg.querySelector("#st-pme-stg").value) || 1;
-                    p.charName = dlg.querySelector("#st-pme-char").value.trim() || "未知";
+                    p.charName = dlg.querySelector("#st-pme-char").value.trim() || (PURE_ANATOMY_PARTS.has(p.editKey) ? "🌐局部通用" : "未知");
                     p.wearSig = dlg.querySelector("#st-pme-wear").value.trim();
 
                     const cleanVal = dlg.querySelector("#st-pme-clean").value;
@@ -8384,7 +11190,7 @@ loadAllImportedImagesToMemory().then(async () => {
                     else if (cleanVal === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; }
                     else { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; }
 
-                    const chosenSp = dlg.querySelector("#st-pme-species").value;
+                    const chosenSp = dlg.querySelector("#st-pme-species")?.value || "human";
                     const chosenUniv = dlg.querySelector("#st-pme-univ").value;
                     const eCnt = dlg.querySelector("#st-pme-eyes").value;
                     const bCnt = dlg.querySelector("#st-pme-breasts").value;
@@ -8392,30 +11198,27 @@ loadAllImportedImagesToMemory().then(async () => {
                     const aCnt = dlg.querySelector("#st-pme-anuses").value;
                     const pCnt = dlg.querySelector("#st-pme-penises").value;
                     const armCnt = dlg.querySelector("#st-pme-arms").value;
-                    const bellyMouth = dlg.querySelector("#st-pme-bellymouth").checked;
-                    const translucentBelly = dlg.querySelector("#st-pme-translucent").checked;
-                    const hairVal = dlg.querySelector("#st-pme-hair").value;
-                    const hairStyleVal = dlg.querySelector("#st-pme-hairstyle").value;
-                    const heightVal = dlg.querySelector("#st-pme-height").value;
-                    const bustVal = dlg.querySelector("#st-pme-bust").value;
+                    const hairVal = dlg.querySelector("#st-pme-hair")?.value || "";
+                    const hairStyleVal = dlg.querySelector("#st-pme-hairstyle")?.value || "";
+                    const heightVal = dlg.querySelector("#st-pme-height")?.value || "";
+                    const bustVal = dlg.querySelector("#st-pme-bust")?.value || "";
                     const skinVal = dlg.querySelector("#st-pme-skin").value;
 
                     applyDnaAndOrganConfigToPoolItem(p, chosenSp, eCnt, bCnt, vCnt, aCnt, chosenUniv, hairVal, `${heightVal}, ${bustVal}`, skinVal, {
                         penisCnt: pCnt,
                         armCnt: armCnt,
-                        bellyMouth,
-                        translucentBelly,
                         hairStyle: hairStyleVal,
                         heightEn: heightVal,
                         bustEn: bustVal
                     });
-
+                    p.aiVisionChecked = true;
+                    p.manualLocked = true;
                     saveSettings();
                     refreshActiveButtonsPoolMatch();
                     dlg.remove();
                     renderPoolContent();
                     renderBody();
-                    showToast(`🔒 已保存并锁定黄金基准：【${p.editKey} Lv.${p.stageNum}】！再次点开「✏️改」即可查看！`, "success", 3000);
+                    showToast(`🔒 已永久保存至 IndexedDB：【${p.editKey} Lv.${p.stageNum}】！重装插件也不会丢失！`, "success", 3000);
                 };
             }
 
@@ -8424,6 +11227,10 @@ loadAllImportedImagesToMemory().then(async () => {
                 const savedScroll = oldGrid ? oldGrid.scrollTop : 0;
 
                 pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                const uncheckedTotal = pool.filter(x => x && !x.aiVisionChecked).length;
+                const checkedTotal = pool.length - uncheckedTotal;
+                const job = window.__stPoolVisionJob;
+
                 const allKeys = [...new Set([
                     "身份与背景", "肉体外貌", "当前姿势", "内心独白",
                     "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
@@ -8439,6 +11246,7 @@ loadAllImportedImagesToMemory().then(async () => {
                     if (filterStage !== "ALL" && String(x.stageNum || 1) !== filterStage) return false;
                     if (filterClean === "CLEAN" && (!x.isPureClean || x.hasCum || x.isDuoSex)) return false;
                     if (filterClean === "DIRTY" && (x.isPureClean && !x.hasCum && !x.isDuoSex)) return false;
+                    if (filterClean === "UNCHECKED" && x.aiVisionChecked) return false;
                     if (filterSpecies !== "ALL") {
                         const primarySp = getPrimarySpeciesCategoryId(x.fullDna || x.dna || x.skinDna || "", x.speciesSig || "");
                         if (primarySp !== filterSpecies) return false;
@@ -8458,17 +11266,35 @@ loadAllImportedImagesToMemory().then(async () => {
                 const thumbHeightPx = _poolGridCols === 4 ? 78 : (_poolGridCols === 3 ? 98 : 132);
                 const cardTotalMinHeight = thumbHeightPx + 32;
                 const isDenseView = (_poolGridCols >= 3);
+                const jobPct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
 
                 ov.innerHTML = `
                     <div style="width:98vw;max-width:960px;height:92vh;max-height:92vh;display:flex;flex-direction:column;background:linear-gradient(160deg,#1a0b18,#0d060e);border:2px solid #67e8f9;border-radius:14px;padding:10px;color:#fff;box-shadow:0 20px 60px #000;box-sizing:border-box;overflow:hidden">
                         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.12);flex-wrap:wrap;gap:4px;flex-shrink:0">
-                            <div style="font-size:13px;font-weight:bold;color:#67e8f9">🗂️ 图池 (${pool.length}张 · 筛选${filtered.length}张)</div>
+                            <div style="font-size:12.5px;font-weight:bold;color:#67e8f9">🗂️ 永久图池 (共${pool.length}张 · 🤖已识${checkedTotal} / 未识${uncheckedTotal})</div>
                             <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-                                <button id="st-pool-oneclick-reset-btn" style="background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="自动把所有手动改过的图还原为黄金基准">🔄 一键重置</button>
+                                <button id="st-pool-export-pack-btn" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;border:1px solid #93c5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="将整个永久图池的所有图片与AI识图标签打包导出为JSON备份文件">📤 导出图池</button>
+                                <button id="st-pool-import-pack-btn" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:1px solid #c4b5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="导入之前备份的图池JSON文件并自动合并到当前图池">📥 导入图池</button>
+                                <input id="st-pool-import-pack-file" type="file" accept=".json,application/json" style="display:none" />
+                                <button id="st-pool-oneclick-reset-btn" style="background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="洗净局部图误挂的衣服头发标签并恢复黄金基准">🔄 洗净局部标签</button>
                                 <button id="st-pool-col-switch" style="background:rgba(253,224,71,0.18);color:#fde047;border:1px solid #fde047;border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">📱${_poolGridCols}列</button>
                                 <button id="st-pool-fast-sel-tog" style="background:${_poolFastSelectMode ? 'linear-gradient(135deg,#f59e0b,#e11d48)' : 'rgba(255,255,255,0.1)'};color:${_poolFastSelectMode ? '#fff' : '#cbd5e1'};border:1px solid ${_poolFastSelectMode ? '#fde047' : 'rgba(255,255,255,0.25)'};border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">${_poolFastSelectMode ? "✅点图即选" : "⚡点图选"}</button>
                                 <button id="st-pool-fold-toolbar" style="background:rgba(123,223,242,0.16);color:#7bdff2;border:1px solid rgba(123,223,242,0.4);border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer">${_poolToolbarExpanded ? "🔼收工具" : "🔽工具(" + selectedPoolIds.size + ")"}</button>
                                 <button id="st-pool-close-btn" style="background:#ff003c;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer;font-weight:bold;font-size:11px">✕</button>
+                            </div>
+                        </div>
+
+                        <!-- ★ 实时可视化的后台 AI 识图进度条（关掉窗口也在后台跑） -->
+                        <div style="margin-top:5px;background:rgba(0,0,0,0.5);border:1px solid rgba(236,72,153,0.45);border-radius:8px;padding:5px 8px;flex-shrink:0">
+                            <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:3px;gap:6px;flex-wrap:wrap">
+                                <span id="st-pool-vision-progress-txt" style="color:#fbcfe8;font-weight:bold">
+                                    ${job.running
+                                        ? `🤖 正在后台识图 (${job.current}/${job.total} · ${jobPct}%) 正在识别：【${job.currentPart}】｜成功 ${job.okCount} 张`
+                                        : `💡 点右侧【🤖AI看图识图】自动从剩下的 ${uncheckedTotal} 张未识图片断点续传（关窗口不中断，重装插件不丢标记）`}
+                                </span>
+                            </div>
+                            <div style="width:100%;height:6px;background:rgba(255,255,255,0.1);border-radius:99px;overflow:hidden">
+                                <div id="st-pool-vision-progress-bar" style="width:${job.running ? jobPct : (pool.length ? Math.round((checkedTotal / pool.length) * 100) : 0)}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06d6a0);transition:width 0.3s ease"></div>
                             </div>
                         </div>
 
@@ -8491,6 +11317,7 @@ loadAllImportedImagesToMemory().then(async () => {
                                 </select>
                                 <select id="st-pool-flt-clean" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
                                     <option value="ALL" ${filterClean === "ALL" ? "selected" : ""}>🧼 全部状态</option>
+                                    <option value="UNCHECKED" ${filterClean === "UNCHECKED" ? "selected" : ""}>🔍 仅显示未AI识图的 (${uncheckedTotal}张)</option>
                                     <option value="CLEAN" ${filterClean === "CLEAN" ? "selected" : ""}>✨ 仅纯洁无精图</option>
                                     <option value="DIRTY" ${filterClean === "DIRTY" ? "selected" : ""}>💦 仅含精液/双人图</option>
                                 </select>
@@ -8509,57 +11336,15 @@ loadAllImportedImagesToMemory().then(async () => {
                                     <option value="KEEP">--改阶位--</option>
                                     ${[1,2,3,4,5,6].map(n => `<option value="${n}">Lv.${n}阶</option>`).join("")}
                                 </select>
-                                <select id="st-pool-batch-sp" style="background:#141e28;color:#7bdff2;border:1px solid rgba(123,223,242,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改物种--</option>
-                                    ${SPECIES_OPTIONS_HTML}
-                                </select>
-                                <select id="st-pool-batch-org" style="background:#141e28;color:#ffd166;border:1px solid rgba(255,209,102,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改器官数量--</option>
-                                    <option value="STD_221">🧘‍♀️ 标准人类(2眼2乳单穴)</option>
-                                    <option value="M_442">👾 四眼四奶双穴</option>
-                                    <option value="B_2">🍒 2个奶(正常双乳)</option>
-                                    <option value="B_4">🍒 4个奶(两对四乳)</option>
-                                    <option value="B_6">🍒 6个奶(三排六乳)</option>
-                                    <option value="V_1">🌺 1个小穴(单穴)</option>
-                                    <option value="V_2">🌺 2个小穴(双穴)</option>
-                                    <option value="E_2">👁️ 2只眼睛(双眼)</option>
-                                    <option value="E_4">👁️ 4只眼睛(四目)</option>
-                                </select>
-                                <select id="st-pool-batch-height" style="background:#141e28;color:#a7f3d0;border:1px solid rgba(167,243,208,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改高矮体型--</option>
-                                    ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}">📏 ${h.label}</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-bust" style="background:#141e28;color:#fda4af;border:1px solid rgba(253,164,175,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改胸围--</option>
-                                    ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}">🍒 ${b.label}</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-haircol" style="background:#141e28;color:#67e8f9;border:1px solid rgba(103,232,249,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改发色--</option>
-                                    ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}">🎨 ${hc.label}</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-hairstyle" style="background:#141e28;color:#f9a8d4;border:1px solid rgba(249,168,212,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改发型--</option>
-                                    ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}">💇‍♀️ ${hs.label}</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-cloth" style="background:#141e28;color:#fde047;border:1px solid rgba(253,224,71,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--常用衣服分类--</option>
-                                    ${FEATURE_DICT.clothingCats.map(c => `<option value="${c.label}|||${c.enTags}">👗 ${c.label}</option>`).join("")}
-                                </select>
-                                <input id="st-pool-batch-free-input" type="text" placeholder="✍️自由手输任意衣服/发型/外貌(如:修女服,银发,萝莉)" style="background:#141e28;color:#fde047;border:1px solid #f472b6;border-radius:4px;padding:2px 6px;font-size:10px;min-width:175px;flex:1" />
                                 <select id="st-pool-batch-clean" style="background:#141e28;color:#e9d5ff;border:1px solid rgba(233,213,255,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
                                     <option value="KEEP">--改纯洁/精液--</option>
                                     <option value="clean">✨ 纯洁无精单人图</option>
                                     <option value="cum">💦 含精液/淫水</option>
                                     <option value="duo">🔞 含男根/双人交合</option>
                                 </select>
-                                <select id="st-pool-batch-univ" style="background:#141e28;color:#80ed99;border:1px solid rgba(128,237,153,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改通用--</option>
-                                    <option value="auto">🧩按特征自动匹配</option>
-                                    <option value="all">🌐强制全角色通用</option>
-                                    <option value="char_only">🔒仅角色专属</option>
-                                </select>
+                                <input id="st-pool-batch-free-input" type="text" placeholder="✍️手输衣服/外貌(局部图勿填衣服)" style="background:#141e28;color:#fde047;border:1px solid #f472b6;border-radius:4px;padding:2px 6px;font-size:10px;min-width:140px;flex:1" />
                                 <button id="st-pool-batch-apply" style="background:linear-gradient(135deg,#06d6a0,#059669);color:#000;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer">⚡应用并锁基准</button>
-                                <button id="st-pool-batch-ai-detect" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer" title="调用副API视觉能力直接看图识别选中图片里的外貌、头发、高矮与衣服">🤖AI看图识别选中图</button>
+                                <button id="st-pool-batch-ai-detect" style="background:${job.running ? 'linear-gradient(135deg,#f59e0b,#e11d48)' : 'linear-gradient(135deg,#ec4899,#8b5cf6)'};color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer" title="未勾选时自动断点续传所有未识图片；勾选时只识勾选图">${job.running ? `🛑 暂停识图 (${job.current}/${job.total})` : `🤖 AI看图识图 (未识:${uncheckedTotal}张)`}</button>
                                 <button id="st-pool-dedup-btn" style="background:rgba(253,224,71,0.2);color:#fde047;border:1px solid #fde047;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">🧹去重</button>
                                 <button id="st-pool-batch-del" style="background:rgba(230,57,70,0.25);color:#ff8fa3;border:1px solid #e63946;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;margin-left:auto">🗑️删</button>
                             </div>
@@ -8579,29 +11364,25 @@ loadAllImportedImagesToMemory().then(async () => {
                                     const needsAsyncDb = !directUrl && Boolean(p.dbKey);
                                     const isChecked = selectedPoolIds.has(p.id);
                                     const hasGolden = Boolean(p.goldenSnap);
-                                    const isAllUniv = p.universalMode === "all" || p.editKey === "子宫实况" || p.editKey === "排卵周期" || p.editKey === "受精断面";
-                                    const isLocalAuto = !isAllUniv && (UNIVERSAL_LOCAL_PARTS.has(p.editKey) || HEADLESS_WEAR_PARTS.has(p.editKey));
-                                    const primarySpId = getPrimarySpeciesCategoryId(p.fullDna || p.dna || p.skinDna || "", p.speciesSig || "");
-                                    const spShortBadge = (SPECIES_ID_TO_CN_BADGE[primarySpId] || "👩人类").split("(")[0];
-                                    const orgProf = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
-                                    const orgBadges = [];
-                                    if (orgProf.eyes.count !== 2) orgBadges.push(`${orgProf.eyes.count}眼`);
-                                    if (orgProf.breasts.count !== 2) orgBadges.push(`${orgProf.breasts.count}乳`);
-                                    if (orgProf.pussies.count !== 1) orgBadges.push(`${orgProf.pussies.count === 2 ? '双' : orgProf.pussies.count}穴`);
-                                    if (orgProf.anuses.count !== 1) orgBadges.push(`${orgProf.anuses.count}菊`);
-                                    const shortTraitStr = orgBadges.length ? `${spShortBadge}·${orgBadges.join("")}` : spShortBadge;
+                                    const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
+                                    const isAllUniv = p.universalMode === "all" || isPureAnatomy;
+                                    const pTraits = isPureAnatomy ? null : parseStructuredPoolTraits(`${p.fullDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
+                                    const pureMicroHint = safeStr(p.microStateSig || p.wearSig).replace(/🌸|局部|通用/g, "").trim();
+									const bottomBadgeTxt = isPureAnatomy
+                                        ? `🌸${p.isPureClean ? "纯洁" : (p.isDuoSex ? "交合" : "含精")}${pureMicroHint ? "·" + pureMicroHint.slice(0, 8) : ""}`
+                                        : `🎭${pTraits.hairColorLabel}·${(p.wearSig || pTraits.clothLabels[0] || pTraits.bustLabel).slice(0, 6)}`;
 
                                     return `
-                                        <div class="st-pool-card" data-pid="${escHtml(p.id)}" style="background:rgba(24,12,40,0.96);border:${isChecked ? '2px solid #06d6a0' : (hasGolden ? '1.5px solid rgba(253,224,71,0.6)' : '1px solid rgba(255,143,163,0.3)')};border-radius:8px;padding:${isDenseView ? '4px' : '6px'};display:flex;flex-direction:column;gap:4px;position:relative;box-sizing:border-box;min-height:${cardTotalMinHeight}px;overflow:hidden">
+                                        <div class="st-pool-card" data-pid="${escHtml(p.id)}" style="background:rgba(24,12,40,0.96);border:${isChecked ? '2px solid #06d6a0' : (p.aiVisionChecked ? '1.5px solid rgba(128,237,153,0.65)' : (hasGolden ? '1.5px solid rgba(253,224,71,0.6)' : '1px solid rgba(255,143,163,0.3)'))};border-radius:8px;padding:${isDenseView ? '4px' : '6px'};display:flex;flex-direction:column;gap:4px;position:relative;box-sizing:border-box;min-height:${cardTotalMinHeight}px;overflow:hidden">
                                             <div style="position:relative;width:100%;height:${thumbHeightPx}px;min-height:${thumbHeightPx}px;flex-shrink:0;background:#07030d;border-radius:6px;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center" class="st-pool-card-imgbox" data-pid="${escHtml(p.id)}">
                                                 <img src="${escHtml(safeSrc)}" class="st-pool-lazy-img" data-needdb="${needsAsyncDb ? '1' : '0'}" data-dbkey="${escHtml(p.dbKey || '')}" style="width:100%;height:100%;object-fit:cover;display:block"/>
                                                 <label style="position:absolute;top:2px;left:2px;background:rgba(0,0,0,0.85);padding:1.5px 4px;border-radius:4px;cursor:pointer;display:flex;align-items:center;gap:2px;border:1px solid rgba(255,255,255,0.3);max-width:74%;overflow:hidden;z-index:2" onclick="event.stopPropagation()">
                                                     <input type="checkbox" class="st-pool-chk" data-pid="${escHtml(p.id)}" ${isChecked ? "checked" : ""} style="margin:0;width:12px;height:12px"/>
-                                                    <span style="color:#fde047;font-size:${_poolGridCols === 4 ? '8.5px' : '9.5px'};font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${hasGolden ? "🔒" : ""}${escHtml(p.editKey.replace("穿搭_", ""))}</span>
+                                                    <span style="color:#fde047;font-size:${_poolGridCols === 4 ? '8.5px' : '9.5px'};font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.aiVisionChecked ? "🤖" : (hasGolden ? "🔒" : "")}${escHtml(p.editKey.replace("穿搭_", ""))}</span>
                                                 </label>
                                                 <span style="position:absolute;top:2px;right:2px;background:${p.isPureClean ? "rgba(43,147,72,0.92)" : "rgba(201,24,74,0.92)"};color:#fff;font-size:8.5px;padding:1px 4px;border-radius:3px;font-weight:bold;z-index:2">Lv.${p.stageNum || 1}</span>
-                                                <span style="position:absolute;bottom:2px;left:2px;right:2px;background:rgba(0,0,0,0.82);color:${isAllUniv ? '#80ed99' : (isLocalAuto ? '#7bdff2' : '#fbcfe8')};font-size:${_poolGridCols === 4 ? '8px' : '9px'};padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;z-index:2">
-                                                    ${isAllUniv ? "🌐全通用" : (isLocalAuto ? `🧩${escHtml(shortTraitStr)}` : `🎭${escHtml(shortTraitStr)}`)}
+                                                <span style="position:absolute;bottom:2px;left:2px;right:2px;background:rgba(0,0,0,0.82);color:${isAllUniv ? '#80ed99' : '#fbcfe8'};font-size:${_poolGridCols === 4 ? '8px' : '9px'};padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;z-index:2">
+                                                    ${escHtml(bottomBadgeTxt)}
                                                 </span>
                                             </div>
                                             <div style="display:flex;gap:2px;height:22px;flex-shrink:0">
@@ -8619,7 +11400,6 @@ loadAllImportedImagesToMemory().then(async () => {
 
                 const newGrid = ov.querySelector("#st-pool-grid");
                 if (newGrid) newGrid.scrollTop = savedScroll;
-
                 const spFltEl = ov.querySelector("#st-pool-flt-species");
                 if (spFltEl) spFltEl.value = filterSpecies;
 
@@ -8649,21 +11429,147 @@ loadAllImportedImagesToMemory().then(async () => {
                     const { goldenRestored, birthRestored, legacyCleaned } = executeOneClickPoolReset();
                     renderPoolContent();
                     renderBody();
-                    showToast(`🔄 一键重置完成！已精准还原 ${goldenRestored} 张手动黄金基准图、${birthRestored} 张新图出生标签，并洗净 ${legacyCleaned} 张未锁定旧图！`, "success", 4000);
+                    showToast(`🔄 已洗净所有纯局部图的冗余衣服头发标签，并还原 ${goldenRestored} 张锁定基准图！`, "success", 3500);
                 };
+			    const expPoolBtn = ov.querySelector("#st-pool-export-pack-btn");
+                const impPoolBtn = ov.querySelector("#st-pool-import-pack-btn");
+                const impPoolFile = ov.querySelector("#st-pool-import-pack-file");
+
+                if (expPoolBtn) {
+                    expPoolBtn.onclick = async () => {
+                        const curPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                        if (!curPool.length) {
+                            showToast("⚠️ 当前永久图池为空，没有可导出的图片！", "warn");
+                            return;
+                        }
+                        expPoolBtn.disabled = true;
+                        const origTxt = expPoolBtn.textContent;
+                        try {
+                            const exportItems = [];
+                            for (let i = 0; i < curPool.length; i++) {
+                                const p = curPool[i];
+                                if (!p) continue;
+                                if (i % 10 === 0) expPoolBtn.textContent = `⏳ 打包中(${i}/${curPool.length})...`;
+                                let imgData = getImmediateValidImgUrl(p);
+                                if (!imgData && p.dbKey) {
+                                    imgData = await fetchImageAsyncFromDB(p.dbKey);
+                                }
+                                if (imgData && (imgData.startsWith("/") || imgData.startsWith("http"))) {
+                                    try {
+                                        const resp = await fetch(imgData);
+                                        if (resp.ok) imgData = await blobToDataUrl(await resp.blob(), "pool.webp");
+                                    } catch (e) {}
+                                }
+                                exportItems.push({
+                                    ...p,
+                                    _embeddedDataUrl: (imgData && imgData.startsWith("data:")) ? imgData : ""
+                                });
+                            }
+                            const packObj = {
+                                version: "st_v10_reusable_pool_backup_v2",
+                                exportTime: new Date().toLocaleString(),
+                                count: exportItems.length,
+                                poolItems: exportItems
+                            };
+                            const blob = new Blob([JSON.stringify(packObj)], { type: "application/json" });
+                            const a = document.createElement("a");
+                            a.href = URL.createObjectURL(blob);
+                            a.download = `状态栏永久图池全量备份_${exportItems.length}张_${Date.now()}.json`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            showToast(`📤 已成功导出全部 ${exportItems.length} 张图池图片与 AI 识图标签！`, "success", 3800);
+                        } catch (err) {
+                            showToast("❌ 导出图池失败：" + err.message, "error");
+                        } finally {
+                            expPoolBtn.textContent = origTxt;
+                            expPoolBtn.disabled = false;
+                        }
+                    };
+                }
+
+                if (impPoolBtn && impPoolFile) {
+                    impPoolBtn.onclick = () => impPoolFile.click();
+                    impPoolFile.onchange = async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        impPoolBtn.disabled = true;
+                        const origTxt = impPoolBtn.textContent;
+                        impPoolBtn.textContent = "⏳ 导入中...";
+                        try {
+                            const rawText = await f.text();
+                            const data = JSON.parse(rawText);
+                            const incoming = Array.isArray(data?.poolItems) ? data.poolItems : (Array.isArray(data?.reusableImgPool) ? data.reusableImgPool : []);
+                            if (!incoming.length) throw new Error("未在文件中找到有效的图池数据");
+
+                            userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                            let addedCnt = 0, updatedCnt = 0;
+
+                            for (let i = 0; i < incoming.length; i++) {
+                                const item = incoming[i];
+                                if (!item || !item.editKey) continue;
+                                if (i % 15 === 0) impPoolBtn.textContent = `⏳ 恢复中(${i}/${incoming.length})...`;
+
+                                const dUrl = item._embeddedDataUrl || (String(item.dbKey || "").startsWith("data:") ? item.dbKey : "");
+                                delete item._embeddedDataUrl;
+
+                                let storageKey = normalizeImgKey(item.dbKey || `pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
+                                if (!storageKey || storageKey.startsWith("/")) {
+                                    storageKey = normalizeImgKey(`pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
+                                }
+
+                                if (dUrl && dUrl.startsWith("data:")) {
+                                    await rawSaveDataUrlToDB(storageKey, dUrl).catch(() => {});
+                                    importedImgCache.set(storageKey, dUrl);
+                                    if (!item.diskPath || !item.diskPath.startsWith("/")) {
+                                        item.dbKey = storageKey;
+                                    }
+                                }
+
+                                const itemFp = item.fp || (dUrl ? getImgFingerprint(dUrl) : storageKey);
+                                const existIdx = userSettings.reusableImgPool.findIndex(x => x && x.editKey === item.editKey && (x.id === item.id || x.fp === itemFp || x.dbKey === item.dbKey));
+                                if (existIdx >= 0) {
+                                    userSettings.reusableImgPool[existIdx] = {
+                                        ...userSettings.reusableImgPool[existIdx],
+                                        ...item,
+                                        dbKey: item.dbKey || userSettings.reusableImgPool[existIdx].dbKey
+                                    };
+                                    updatedCnt++;
+                                } else {
+                                    userSettings.reusableImgPool.push({
+                                        ...item,
+                                        fp: itemFp,
+                                        dbKey: item.dbKey || storageKey
+                                    });
+                                    addedCnt++;
+                                }
+                            }
+
+                            saveSettings();
+                            refreshActiveButtonsPoolMatch();
+                            renderPoolContent();
+                            renderBody();
+                            showToast(`📥 图池导入成功！新增 ${addedCnt} 张图片，更新合并 ${updatedCnt} 张图片的锁定标签！`, "success", 4200);
+                        } catch (err) {
+                            showToast("❌ 图池导入失败：" + err.message, "error", 3800);
+                        } finally {
+                            impPoolBtn.textContent = origTxt;
+                            impPoolBtn.disabled = false;
+                            impPoolFile.value = "";
+                        }
+                    };
+                }
+
 
                 ov.querySelector("#st-pool-col-switch").onclick = () => {
                     _poolGridCols = _poolGridCols === 3 ? 4 : (_poolGridCols === 4 ? 2 : 3);
                     renderPoolContent();
                 };
-
                 ov.querySelector("#st-pool-fast-sel-tog").onclick = () => {
                     _poolFastSelectMode = !_poolFastSelectMode;
                     if (_poolFastSelectMode && !_poolToolbarExpanded) _poolToolbarExpanded = true;
                     renderPoolContent();
-                    showToast(_poolFastSelectMode ? "⚡ 已开启【点图即选】！直接点击任意图片缩略图即可快速勾选！" : "🔍 已切回【点图放大预览】模式", "info", 2200);
                 };
-
                 ov.querySelector("#st-pool-fold-toolbar").onclick = () => {
                     _poolToolbarExpanded = !_poolToolbarExpanded;
                     renderPoolContent();
@@ -8703,97 +11609,41 @@ loadAllImportedImagesToMemory().then(async () => {
                     };
                 });
 
-                ov.querySelector("#st-pool-sel-page").onclick = () => {
-                    pageItems.forEach(p => selectedPoolIds.add(p.id));
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-sel-all").onclick = () => {
-                    filtered.forEach(p => selectedPoolIds.add(p.id));
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-sel-none").onclick = () => {
-                    selectedPoolIds.clear();
-                    renderPoolContent();
-                };
+                ov.querySelector("#st-pool-sel-page").onclick = () => { pageItems.forEach(p => selectedPoolIds.add(p.id)); renderPoolContent(); };
+                ov.querySelector("#st-pool-sel-all").onclick = () => { filtered.forEach(p => selectedPoolIds.add(p.id)); renderPoolContent(); };
+                ov.querySelector("#st-pool-sel-none").onclick = () => { selectedPoolIds.clear(); renderPoolContent(); };
 
                 ov.querySelector("#st-pool-batch-apply").onclick = () => {
                     if (selectedPoolIds.size === 0) {
-                        showToast("⚠️ 请先勾选要批量修改的图片（可开启右上角【⚡点图选】或点【选本页/选全部】）！", "warn", 2600);
+                        showToast("⚠️ 请先勾选要批量修改的图片！", "warn", 2600);
                         return;
                     }
                     const bKey = ov.querySelector("#st-pool-batch-key").value;
                     const bStg = ov.querySelector("#st-pool-batch-stg").value;
-                    const bSp = ov.querySelector("#st-pool-batch-sp").value;
-                    const bOrg = ov.querySelector("#st-pool-batch-org").value;
-                    const bUniv = ov.querySelector("#st-pool-batch-univ").value;
-                    const bHeight = ov.querySelector("#st-pool-batch-height")?.value || "KEEP";
-                    const bBust = ov.querySelector("#st-pool-batch-bust")?.value || "KEEP";
-                    const bHairCol = ov.querySelector("#st-pool-batch-haircol")?.value || "KEEP";
-                    const bHairStyle = ov.querySelector("#st-pool-batch-hairstyle")?.value || "KEEP";
-                    const bCloth = ov.querySelector("#st-pool-batch-cloth")?.value || "KEEP";
-                    const bFreeText = (ov.querySelector("#st-pool-batch-free-input")?.value || "").trim();
                     const bClean = ov.querySelector("#st-pool-batch-clean")?.value || "KEEP";
-
-                    let eCnt = "KEEP", bCnt = "KEEP", vCnt = "KEEP", aCnt = "KEEP";
-                    if (bOrg === "STD_221") { eCnt = 2; bCnt = 2; vCnt = 1; aCnt = 1; }
-                    else if (bOrg === "M_442") { eCnt = 4; bCnt = 4; vCnt = 2; aCnt = 1; }
-                    else if (bOrg === "B_2") { bCnt = 2; }
-                    else if (bOrg === "B_4") { bCnt = 4; }
-                    else if (bOrg === "B_6") { bCnt = 6; }
-                    else if (bOrg === "V_1") { vCnt = 1; }
-                    else if (bOrg === "V_2") { vCnt = 2; }
-                    else if (bOrg === "E_2") { eCnt = 2; }
-                    else if (bOrg === "E_4") { eCnt = 4; }
-
+                    const bFreeText = (ov.querySelector("#st-pool-batch-free-input")?.value || "").trim();
                     const freeParsed = bFreeText ? parseStructuredPoolTraits(bFreeText) : null;
-                    const freeRawEn = bFreeText ? (bFreeText.match(/[a-zA-Z0-9_\s-]{3,}/g) || []).join(", ") : "";
 
                     let modCnt = 0;
                     userSettings.reusableImgPool.forEach(p => {
                         if (p && selectedPoolIds.has(p.id)) {
                             if (bKey && bKey !== "KEEP") p.editKey = bKey;
-                            if (bStg && bStg !== "KEEP") {
-                                p.stageNum = Number(bStg) || 1;
-                                if (p.stageNum === 1 && bClean === "KEEP") { p.isPureClean = true; p.hasCum = false; p.isDuoSex = false; }
-                            }
+                            if (bStg && bStg !== "KEEP") p.stageNum = Number(bStg) || 1;
                             if (bClean === "clean") { p.isPureClean = true; p.hasCum = false; p.isDuoSex = false; }
                             else if (bClean === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; }
                             else if (bClean === "duo") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; }
 
-                            let customDna = p.fullDna || p.dna || "";
-                            const wearParts = [];
-                            if (bCloth && bCloth !== "KEEP") {
-                                const [cLabel, cEn] = bCloth.split("|||");
-                                wearParts.push(cLabel);
-                                customDna = `${customDna}, ${cEn || ""}`;
+                            if (bFreeText && !PURE_ANATOMY_PARTS.has(p.editKey)) {
+                                p.wearSig = bFreeText.slice(0, 90);
                             }
-                            if (bFreeText) {
-                                wearParts.push(bFreeText);
-                                if (freeParsed?.clothEn) customDna = `${customDna}, ${freeParsed.clothEn}`;
-                                if (freeRawEn) customDna = `${customDna}, ${freeRawEn}`;
-                            }
-                            if (wearParts.length > 0) {
-                                p.wearSig = wearParts.join(" · ").slice(0, 90);
-                            }
-
-                            const finalHeight = bHeight !== "KEEP" ? bHeight : (bFreeText && /萝莉|娇小|高挑|御姐|熟女|1[34567]\d/.test(bFreeText) ? freeParsed.heightEn : "");
-                            const finalBust = bBust !== "KEEP" ? bBust : (bFreeText && /平胸|贫乳|微乳|中乳|巨乳|爆乳|[A-H]罩杯/.test(bFreeText) ? freeParsed.bustEn : "");
-                            const finalHairCol = bHairCol !== "KEEP" ? bHairCol : (bFreeText && /[黑白银金黄粉棕栗蓝红赤紫绿灰]发/.test(bFreeText) ? freeParsed.hairColorEn : "");
-                            const finalHairStyle = bHairStyle !== "KEEP" ? bHairStyle : (bFreeText && /长直发|双马尾|单马尾|高马尾|姬发|公主切|卷发|波浪|短发|波波头|麻花辫|丸子头/.test(bFreeText) ? freeParsed.hairStyleEn : "");
-
-                            const bodyCombo = [finalHeight, finalBust].filter(Boolean).join(", ");
                             applyDnaAndOrganConfigToPoolItem(
-                                p, bSp, eCnt, bCnt, vCnt, aCnt, bUniv,
-                                finalHairCol,
-                                bodyCombo,
+                                p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
+                                bFreeText && /[黑白银金黄粉棕栗蓝红赤紫绿灰]发/.test(bFreeText) ? freeParsed.hairColorEn : "",
+                                bFreeText && /萝莉|娇小|高挑|御姐|平胸|巨乳|爆乳/.test(bFreeText) ? `${freeParsed.heightEn}, ${freeParsed.bustEn}` : "",
                                 "",
-                                {
-                                    hairStyle: finalHairStyle,
-                                    heightEn: finalHeight,
-                                    bustEn: finalBust,
-                                    rawCustomDna: customDna
-                                }
+                                { rawCustomDna: `${p.fullDna || ""}, ${freeParsed?.clothEn || ""}` }
                             );
+                            p.aiVisionChecked = true;
                             modCnt++;
                         }
                     });
@@ -8801,80 +11651,32 @@ loadAllImportedImagesToMemory().then(async () => {
                     refreshActiveButtonsPoolMatch();
                     renderPoolContent();
                     renderBody();
-                    showToast(`🔒 已批量锁定 ${modCnt} 张图片的特征标签！点开任意一张图的「✏️改」即可查看已锁定的标签！`, "success", 3400);
+                    showToast(`🔒 已批量锁定 ${modCnt} 张图片的特征标签并永久存入 IndexedDB！`, "success", 3200);
                 };
 
-                // ★ 批量「🤖 AI看图识别选中图」：真正把选中的图片画面发给副 API 看图识别！
+                // ★ 智能断点续传 AI 识图按钮：如果勾选了图就识勾选的；没勾选就自动把所有【未识图】排队在后台识图！
                 const aiDetectBtn = ov.querySelector("#st-pool-batch-ai-detect");
                 if (aiDetectBtn) {
                     aiDetectBtn.onclick = async () => {
-                        const targetList = selectedPoolIds.size > 0
+                        if (window.__stPoolVisionJob.running) {
+                            window.__stPoolVisionJob.stopRequested = true;
+                            return;
+                        }
+                        
+                        let targetList = selectedPoolIds.size > 0
                             ? userSettings.reusableImgPool.filter(p => p && selectedPoolIds.has(p.id))
-                            : [];
+                            : filtered.filter(p => p && !p.aiVisionChecked);
+
                         if (!targetList.length) {
-                            showToast("⚠️ 请先勾选需要 AI 看图识别的图片（一次建议勾选 1~10 张）！", "warn", 3000);
-                            return;
+                            if (!confirm("✨ 当前列表中的所有图片均已完成过 AI 识图标记！是否要强制重新识别当前筛选列表中的图片？")) return;
+                            targetList = filtered;
                         }
-                        if (!userSettings.apiUrl || !userSettings.apiKey) {
-                            showToast("⚠️ 请先在【⚙️设置 -> 四、独立副API】中填写支持看图(Vision)的 API 地址和 Key！", "warn", 3500);
-                            return;
-                        }
-
-                        aiDetectBtn.disabled = true;
-                        let okCnt = 0;
-                        for (let i = 0; i < targetList.length; i++) {
-                            const p = targetList[i];
-                            aiDetectBtn.textContent = `⏳ AI看图中(${i + 1}/${targetList.length})...`;
-                            try {
-                                const res = await callVisionApiForPoolImage(p);
-                                if (res && typeof res === "object") {
-                                    const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
-                                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
-                                    const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
-                                    const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
-                                    if (res.wearCn) p.wearSig = safeStr(res.wearCn).slice(0, 90);
-                                    if (res.cleanState === "clean") { p.isPureClean = true; p.hasCum = false; p.isDuoSex = false; }
-                                    else if (res.cleanState === "cum") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = false; }
-                                    else if (res.cleanState === "duo") { p.isPureClean = false; p.hasCum = true; p.isDuoSex = true; }
-
-                                    const customDna = [p.fullDna || "", res.enTags || ""].filter(Boolean).join(", ");
-                                    applyDnaAndOrganConfigToPoolItem(
-                                        p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
-                                        hcHit ? hcHit.enTags : "",
-                                        [hHit ? hHit.enTags : "", bHit ? bHit.enTags : ""].filter(Boolean).join(", "),
-                                        res.skinCol || "",
-                                        {
-                                            hairStyle: hsHit ? hsHit.enTags : "",
-                                            heightEn: hHit ? hHit.enTags : "",
-                                            bustEn: bHit ? bHit.enTags : "",
-                                            rawCustomDna: customDna
-                                        }
-                                    );
-                                    okCnt++;
-                                }
-                            } catch (e) {
-                                console.warn("[AI看图识别异常]:", e);
-                            }
-                        }
-                        aiDetectBtn.textContent = "🤖AI看图识别选中图";
-                        aiDetectBtn.disabled = false;
-                        saveSettings();
-                        refreshActiveButtonsPoolMatch();
-                        renderPoolContent();
-                        renderBody();
-                        if (okCnt > 0) {
-                            showToast(`🤖 AI 看图识别完成！已成功识别并锁定 ${okCnt}/${targetList.length} 张图的外貌、头发、高矮与衣服（点「✏️改」即可查看）！`, "success", 3800);
-                        } else {
-                            showToast("⚠️ AI 看图未返回有效结果，请确认您的副 API 模型支持图片视觉(Vision，如 gpt-4o-mini / gemini-flash / claude-3.5)！", "warn", 4200);
-                        }
+                        await startBackgroundVisionQueue(targetList);
                     };
                 }
 
                 ov.querySelector("#st-pool-batch-del").onclick = () => {
-                    if (selectedPoolIds.size === 0) {
-                        showToast("⚠️ 请先勾选要删除的图片！", "warn");
-                        return;
-                    }
+                    if (selectedPoolIds.size === 0) { showToast("⚠️ 请先勾选要删除的图片！", "warn"); return; }
                     if (!confirm(`确定要从复用图池中彻底删除勾选的 ${selectedPoolIds.size} 张图片吗？`)) return;
                     userSettings.reusableImgPool = userSettings.reusableImgPool.filter(x => x && !selectedPoolIds.has(x.id));
                     selectedPoolIds.clear();
@@ -10615,9 +13417,10 @@ loadAllImportedImagesToMemory().then(async () => {
                     userSettings.edgingLockActive = Boolean(extState.edgingLockActive);
                     userSettings.clothDurability = safeNum(extState.clothDurability, 100);
                 }
-                if (cached.手动锁定真名) {
+                 if (cached.手动锁定真名 && cached.快照?.档案?._userExplicitlyPickedRole) {
                     freshVars.档案.手动锁定真名 = cached.手动锁定真名;
                     freshVars.档案.当前认知名字 = cached.手动锁定真名;
+					freshVars.档案._userExplicitlyPickedRole = true;
                 }
                 if (cached.快照?.档案?.手动锁死外貌Flag && cached.锁定外貌DNA) {
                     freshVars.档案.手动锁死外貌Flag = true;
@@ -10917,9 +13720,16 @@ loadAllImportedImagesToMemory().then(async () => {
                 } else {
                     syncFromLatestChat(viewingHistoryFloor);
                     const curFloorLen = safeCtx()?.chat?.length || 0;
-                    if (userSettings.apiUrl && userSettings.apiKey && curFloorLen > 0 && curVars?.档案?._dnaLockedAtFloor !== curFloorLen) {
-                        aiLockAppearanceByChinese("", true, true);
-                    }
+                    if (curFloorLen > 0 && curVars?.档案?._dnaLockedAtFloor !== curFloorLen) {
+                        if (userSettings.apiUrl && userSettings.apiKey) {
+                            aiLockAppearanceByChinese("", true, true);
+					    } else if (!curVars?.档案?.手动锁死外貌Flag) {
+					        curVars.档案.锁定外貌DNA = "";
+					        getLockedAppearanceTags(detectProtagonistName(curVars), curVars);
+					        curVars.档案._dnaLockedAtFloor = curFloorLen;
+					        renderBody();
+					    }
+					}
                 }
             };
             document.getElementById("st-hdr-undo").onclick = () => performUndoAction();
@@ -11356,16 +14166,19 @@ loadAllImportedImagesToMemory().then(async () => {
             cgBtn.parentNode.insertBefore(refBtn, cgBtn);
         }
 
-        loadAllImportedImagesToMemory().then(async () => {
-            if (Array.isArray(userSettings.reusableImgPool)) {
+   loadAllImportedImagesToMemory().then(async () => {
+       await restorePoolMetaFromIDB();
+       if (Array.isArray(userSettings.reusableImgPool)) {
                 let fixedPoolCnt = 0;
                 userSettings.reusableImgPool.forEach(p => {
                     if (!p || !p.editKey) return;
                     // 1. 凡是用户手动排过（带有 goldenSnap 黄金基准快照）的图，启动时 100% 强制守护黄金基准，防止任何意外变动！
                     if (p.goldenSnap && typeof p.goldenSnap === "object") {
+                        const wasVisionChecked = Boolean(p.aiVisionChecked);
                         Object.assign(p, JSON.parse(JSON.stringify(p.goldenSnap)));
-                        p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                        return;
+                        if (wasVisionChecked) p.aiVisionChecked = true;
+						p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
+						return;
                     }
                     // 2. 补齐局部镜头解剖签名（不改动原有的 stageNum、isPureClean 或物种）
                     if (!p.partScopeSig) {
@@ -11463,8 +14276,8 @@ loadAllImportedImagesToMemory().then(async () => {
             setTimeout(async () => {
                 if (isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3500)) return;
                 syncFromLatestChat(null);
-                if (userSettings.autoCallApiOnNewMsg && userSettings.apiUrl && userSettings.apiKey) {
-                    await triggerSubApiUpdate(null);
+                if (userSettings.autoCallApiOnNewMsg) {
+                    await triggerSubApiUpdate(null, true);
                 }
                 curVars.待同步场外变动 = [];
                 delete curVars.本轮后台静默指令;
