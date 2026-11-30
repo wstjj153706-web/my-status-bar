@@ -14042,21 +14042,28 @@ ${btnSchemaJsonLines}
                     "射精总账", "露出总账"
                 ].sort((a, b) => b.length - a.length);
 
-                const findPartFromPoolKey = (rawKey) => {
-                    const key = String(rawKey || "");
+const findPartFromPoolKey = (rawKey) => {
+    const key = String(rawKey || "").toLowerCase();
 
-                    for (const part of knownPartKeys) {
-                        if (
-                            key.includes(`pool_${part}_`) ||
-                            key.includes(`_${part}_`) ||
-                            key.endsWith(`_${part}`)) {
-                            return part;
-                        }
-                    }
+    for (const part of knownPartKeys) {
+        const partLower = part.toLowerCase();
 
-                    const match = key.match(/^pool_(.+?)_([1-6])(?:_|$)/);
-                    return match ? match[1] : "";
-                };
+        if (
+            key.includes(`pool_${partLower}_`) ||
+            key.includes(`_${partLower}_`) ||
+            key.endsWith(`_${partLower}`)
+        ) {
+            return part;
+        }
+    }
+
+    const match = key.match(/^pool_(.+?)_([1-6])(?:_|$)/i);
+    if (!match) return "";
+
+    return knownPartKeys.find(
+        part => part.toLowerCase() === match[1].toLowerCase()
+    ) || "";
+};
 
                 const readImageByKey = (key) => {
                     return new Promise(resolve => {
@@ -14087,43 +14094,48 @@ ${btnSchemaJsonLines}
 
                     dbKeyIndexSet.add(normalizedKey);
 
-                    // 只恢复永久图池图片。
-                    // 原始底图、收藏夹、抓拍图、全局图不在这里重建。
-                    if (!normalizedKey.startsWith("pool_")) {
-                        result.skipped++;
-                        continue;
-                    }
+const isPoolKey = normalizedKey.startsWith("pool_");
 
-                    if (knownDbKeys.has(normalizedKey)) {
-                        result.skipped++;
-                        continue;
-                    }
+// 排除收藏、抓拍、全局固定图和原始默认图
+if (
+    /^(?:global_pin_|fav_img_|cg_snap_)/i.test(normalizedKey) ||
+    (!isPoolKey && isProtectedOriginalDefaultKey(normalizedKey))
+) {
+    result.skipped++;
+    continue;
+}
 
-                    const imageData = await readImageByKey(rawKey);
-                    if (!imageData) {
-                        result.failed++;
-                        continue;
-                    }
+// 图池图可按 pool_ 名称识别；聊天专属图需同时带有按钮名和阶位后缀
+const editKey = findPartFromPoolKey(normalizedKey);
+const hasStageSuffix = /_([1-6])(?:_m\d+)?$/i.test(normalizedKey);
 
-                    const fp = getImgFingerprint(imageData);
+if (!editKey || (!isPoolKey && !hasStageSuffix)) {
+    result.skipped++;
+    continue;
+}
 
-                    if (knownFingerprints.has(fp)) {
-                        result.skipped++;
-                        continue;
-                    }
+if (knownDbKeys.has(normalizedKey)) {
+    result.skipped++;
+    continue;
+}
 
-                    const editKey = findPartFromPoolKey(normalizedKey);
-                    if (!editKey) {
-                        result.skipped++;
-                        continue;
-                    }
+const imageData = await readImageByKey(rawKey);
+if (!imageData) {
+    result.failed++;
+    continue;
+}
 
-                    const stageMatch = normalizedKey.match(
-                            new RegExp(`pool_${escapeRegExp(editKey)}_([1-6])(?:_|$)`));
+const fp = getImgFingerprint(imageData);
 
-                    const stageNum = stageMatch
-                         ? Math.max(1, Math.min(6, Number(stageMatch[1])))
-                         : Math.max(1, extractStageNumFromKey(normalizedKey) || 1);
+const stageMatch = isPoolKey
+    ? normalizedKey.match(
+        new RegExp(`pool_${escapeRegExp(editKey)}_([1-6])(?:_|$)`, "i")
+    )
+    : normalizedKey.match(/_([1-6])(?:_m\d+)?$/i);
+
+const stageNum = stageMatch
+    ? Math.max(1, Math.min(6, Number(stageMatch[1])))
+    : Math.max(1, extractStageNumFromKey(normalizedKey) || 1);
 
                     const isPureAnatomy = PURE_ANATOMY_PARTS.has(editKey);
                     const isInternalCutaway =
@@ -14175,7 +14187,6 @@ ${btnSchemaJsonLines}
                         sanitizePureAnatomyPoolItem(recoveredItem));
 
                     knownDbKeys.add(normalizedKey);
-                    knownFingerprints.add(fp);
                     result.recovered++;
                 }
 
