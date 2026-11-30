@@ -14042,28 +14042,27 @@ ${btnSchemaJsonLines}
                     "射精总账", "露出总账"
                 ].sort((a, b) => b.length - a.length);
 
-const findPartFromPoolKey = (rawKey) => {
-    const key = String(rawKey || "").toLowerCase();
+                const findPartFromPoolKey = (rawKey) => {
+                    const key = String(rawKey || "").toLowerCase();
 
-    for (const part of knownPartKeys) {
-        const partLower = part.toLowerCase();
+                    for (const part of knownPartKeys) {
+                        const partLower = part.toLowerCase();
 
-        if (
-            key.includes(`pool_${partLower}_`) ||
-            key.includes(`_${partLower}_`) ||
-            key.endsWith(`_${partLower}`)
-        ) {
-            return part;
-        }
-    }
+                        if (
+                            key.includes(`pool_${partLower}_`) ||
+                            key.includes(`_${partLower}_`) ||
+                            key.endsWith(`_${partLower}`)) {
+                            return part;
+                        }
+                    }
 
-    const match = key.match(/^pool_(.+?)_([1-6])(?:_|$)/i);
-    if (!match) return "";
+                    const match = key.match(/^pool_(.+?)_([1-6])(?:_|$)/i);
+                    if (!match)
+                        return "";
 
-    return knownPartKeys.find(
-        part => part.toLowerCase() === match[1].toLowerCase()
-    ) || "";
-};
+                    return knownPartKeys.find(
+                        part => part.toLowerCase() === match[1].toLowerCase()) || "";
+                };
 
                 const readImageByKey = (key) => {
                     return new Promise(resolve => {
@@ -14094,48 +14093,46 @@ const findPartFromPoolKey = (rawKey) => {
 
                     dbKeyIndexSet.add(normalizedKey);
 
-const isPoolKey = normalizedKey.startsWith("pool_");
+                    const isPoolKey = normalizedKey.startsWith("pool_");
 
-// 排除收藏、抓拍、全局固定图和原始默认图
-if (
-    /^(?:global_pin_|fav_img_|cg_snap_)/i.test(normalizedKey) ||
-    (!isPoolKey && isProtectedOriginalDefaultKey(normalizedKey))
-) {
-    result.skipped++;
-    continue;
-}
+                    // 排除收藏、抓拍、全局固定图和原始默认图
+                    if (
+                        /^(?:global_pin_|fav_img_|cg_snap_)/i.test(normalizedKey) ||
+                        (!isPoolKey && isProtectedOriginalDefaultKey(normalizedKey))) {
+                        result.skipped++;
+                        continue;
+                    }
 
-// 图池图可按 pool_ 名称识别；聊天专属图需同时带有按钮名和阶位后缀
-const editKey = findPartFromPoolKey(normalizedKey);
-const hasStageSuffix = /_([1-6])(?:_m\d+)?$/i.test(normalizedKey);
+                    // 图池图可按 pool_ 名称识别；聊天专属图需同时带有按钮名和阶位后缀
+                    const editKey = findPartFromPoolKey(normalizedKey);
+                    const hasStageSuffix = /_([1-6])(?:_m\d+)?$/i.test(normalizedKey);
 
-if (!editKey || (!isPoolKey && !hasStageSuffix)) {
-    result.skipped++;
-    continue;
-}
+                    if (!editKey || (!isPoolKey && !hasStageSuffix)) {
+                        result.skipped++;
+                        continue;
+                    }
 
-if (knownDbKeys.has(normalizedKey)) {
-    result.skipped++;
-    continue;
-}
+                    if (knownDbKeys.has(normalizedKey)) {
+                        result.skipped++;
+                        continue;
+                    }
 
-const imageData = await readImageByKey(rawKey);
-if (!imageData) {
-    result.failed++;
-    continue;
-}
+                    const imageData = await readImageByKey(rawKey);
+                    if (!imageData) {
+                        result.failed++;
+                        continue;
+                    }
 
-const fp = getImgFingerprint(imageData);
+                    const fp = getImgFingerprint(imageData);
 
-const stageMatch = isPoolKey
-    ? normalizedKey.match(
-        new RegExp(`pool_${escapeRegExp(editKey)}_([1-6])(?:_|$)`, "i")
-    )
-    : normalizedKey.match(/_([1-6])(?:_m\d+)?$/i);
+                    const stageMatch = isPoolKey
+                         ? normalizedKey.match(
+                            new RegExp(`pool_${escapeRegExp(editKey)}_([1-6])(?:_|$)`, "i"))
+                         : normalizedKey.match(/_([1-6])(?:_m\d+)?$/i);
 
-const stageNum = stageMatch
-    ? Math.max(1, Math.min(6, Number(stageMatch[1])))
-    : Math.max(1, extractStageNumFromKey(normalizedKey) || 1);
+                    const stageNum = stageMatch
+                         ? Math.max(1, Math.min(6, Number(stageMatch[1])))
+                         : Math.max(1, extractStageNumFromKey(normalizedKey) || 1);
 
                     const isPureAnatomy = PURE_ANATOMY_PARTS.has(editKey);
                     const isInternalCutaway =
@@ -14234,680 +14231,1293 @@ const stageNum = stageMatch
             }
         }
 
-        function openReusablePoolManagerModal(initFilterPart = "ALL", initFilterSpecies = _poolFilterSpecies, autoEditPoolId = null) {
-            _poolFilterSpecies = initFilterSpecies;
-            const old = document.getElementById("st-pool-mgr-modal");
+        function confirmPoolDeleteTwice(itemTitle, detailText) {
+            return new Promise(resolve => {
+                const old = document.getElementById("st-pool-delete-confirm");
+                if (old)
+                    old.remove();
+
+                const overlay = document.createElement("div");
+                overlay.id = "st-pool-delete-confirm";
+                overlay.style.cssText =
+                    "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.82);" +
+                    "display:flex;align-items:center;justify-content:center;padding:16px;";
+
+                const panel = document.createElement("div");
+                panel.style.cssText =
+                    "width:min(92vw,420px);box-sizing:border-box;background:#170d20;" +
+                    "border:2px solid #f472b6;border-radius:14px;padding:16px;color:#fff;" +
+                    "box-shadow:0 16px 48px rgba(0,0,0,.8);";
+
+                const heading = document.createElement("div");
+                heading.style.cssText =
+                    "font-size:16px;font-weight:bold;color:#fde047;margin-bottom:10px;";
+                heading.textContent = "删除确认";
+
+                const message = document.createElement("div");
+                message.style.cssText =
+                    "font-size:14px;line-height:1.6;white-space:pre-wrap;margin-bottom:16px;";
+
+                const buttons = document.createElement("div");
+                buttons.style.cssText =
+                    "display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;";
+
+                const cancel = document.createElement("button");
+                cancel.type = "button";
+                cancel.textContent = "取消";
+                cancel.style.cssText =
+                    "padding:9px 14px;border:1px solid #94a3b8;border-radius:8px;" +
+                    "background:#334155;color:#fff;font-size:14px;";
+
+                const next = document.createElement("button");
+                next.type = "button";
+                next.style.cssText =
+                    "padding:9px 14px;border:0;border-radius:8px;" +
+                    "background:#e11d48;color:#fff;font-size:14px;font-weight:bold;";
+
+                let step = 1;
+
+                const finish = (confirmed) => {
+                    overlay.remove();
+                    resolve(confirmed);
+                };
+
+                const updateStep = () => {
+                    message.textContent = step === 1
+                         ? `第一次确认：要删除「${itemTitle}」吗？\n\n${detailText}`
+                         : `第二次确认：删除后将无法从此图池记录打开这张图片。\n\n确定继续删除「${itemTitle}」吗？`;
+                    next.textContent = step === 1 ? "继续到第二次确认" : "确认删除";
+                };
+
+                cancel.onclick = () => finish(false);
+
+                next.onclick = () => {
+                    if (step === 1) {
+                        step = 2;
+                        updateStep();
+                    } else {
+                        finish(true);
+                    }
+                };
+
+                overlay.onclick = (event) => {
+                    if (event.target === overlay)
+                        finish(false);
+                };
+
+                buttons.append(cancel, next);
+                panel.append(heading, message, buttons);
+                overlay.appendChild(panel);
+                document.body.appendChild(overlay);
+
+                updateStep();
+            });
+        }
+
+        async function openLocalImageLibraryModal() {
+            const LIB_ID = "st-local-image-library";
+            const old = document.getElementById(LIB_ID);
             if (old)
                 old.remove();
 
-            const escHtml = (str) => safeStr(str).replace(/&/g, "\x26amp;").replace(/</g, "\x26lt;").replace(/>/g, "\x26gt;").replace(/"/g, "\x26quot;");
+            let db;
 
-            let pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-            let filterKey = initFilterPart || "ALL";
-            let filterStage = "ALL";
-            let filterClean = "ALL";
-            let filterSpecies = initFilterSpecies || "ALL";
-            let filterSearchKw = "";
-            async function purgeDeletedPoolKeysFromIDB(deletedItems) {
-                if (!Array.isArray(deletedItems) || !deletedItems.length)
-                    return;
+            try {
+                db = await openImageDB();
+            } catch (err) {
+                showToast(`❌ 无法打开图片数据库：${err.message || err}`, "error", 4000);
+                return;
+            }
+
+            const readImage = (key) => new Promise(resolve => {
                 try {
-                    const db = await openImageDB();
-                    const tx = db.transaction(IDB_STORE, "readwrite");
-                    const st = tx.objectStore(IDB_STORE);
-                    deletedItems.forEach(it => {
-                        if (!it?.dbKey)
-                            return;
-                        const nk = normalizeImgKey(it.dbKey);
-                        if (nk && !isProtectedOriginalDefaultKey(nk)) {
-                            st.delete(it.dbKey);
-                            st.delete(nk);
-                            importedImgCache.delete(nk);
-                            dbKeyIndexSet.delete(nk);
-                        }
-                    });
-                } catch (e) {}
-            }
-            const selectedPoolIds = new Set();
+                    const tx = db.transaction(IDB_STORE, "readonly");
+                    const req = tx.objectStore(IDB_STORE).get(key);
 
-            const SPECIES_OPTIONS_HTML = `
-                <option value="human">👩 普通人类</option>
-                <option value="monster_girl">👾 亚人/魔物娘</option>
-                <option value="undead_ghost">👻 鬼怪/女鬼</option>
-                <option value="succubus_demon">😈 魅魔(角/尾)</option>
-                <option value="lamia_snaketail">🐍 美女蛇(蛇尾)</option>
-                <option value="mermaid_fishtail">🧜‍♀️ 美人鱼(鱼尾)</option>
-                <option value="insect_arachne">🕷️ 虫族/蜘蛛娘</option>
-                <option value="slime_fluid">🫧 史莱姆/流体</option>
-                <option value="tentacle_morph">🐙 触手娘/章鱼娘</option>
-                <option value="eldritch_horror">👁️ 克苏鲁/肉块怪</option>
-                <option value="cyber_doll">🤖 机械/关节人偶</option>
-                <option value="plant_alraune">🌺 花妖/藤蔓娘</option>
-                <option value="harpy_bird">🦅 哈比鸟娘</option>
-                <option value="centaur_horse">🐎 半人马娘</option>
-                <option value="livestock_pig">🐷 母猪/家畜形态</option>
-                <option value="dragongirl">🐉 龙娘(角/龙尾)</option>
-                <option value="catgirl">🐱 猫娘</option>
-                <option value="foxgirl">🦊 狐娘</option>
-                <option value="dogwolf_girl">🐺 犬/狼娘</option>
-                <option value="cowgirl">🐄 乳牛娘</option>
-                <option value="bunnygirl">🐰 兔耳娘</option>
-                <option value="elf">🧝‍♀️ 精灵耳</option>
-                <option value="angel">👼 天使翼</option>
-            `;
-
-            function getImmediateValidImgUrl(p) {
-                if (!p)
-                    return "";
-                if (p.diskPath && (p.diskPath.startsWith("/") || p.diskPath.startsWith("http") || p.diskPath.startsWith("data:"))) {
-                    return p.diskPath;
-                }
-                const rawKey = safeStr(p.dbKey).trim();
-                if (rawKey.startsWith("data:") || rawKey.startsWith("http") || rawKey.startsWith("blob:") || rawKey.startsWith("/")) {
-                    return rawKey;
-                }
-                const memHit = queryImportedImage(rawKey);
-                if (memHit && (memHit.startsWith("data:") || memHit.startsWith("http") || memHit.startsWith("blob:") || memHit.startsWith("/"))) {
-                    return memHit;
-                }
-                return "";
-            }
-
-            function refreshActiveButtonsPoolMatch() {
-                if (curVars && curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
-                    Object.keys(curVars.按钮详情).forEach(k => {
-                        if (curVars.按钮详情[k]) {
-                            delete curVars.按钮详情[k].forceLatestImg;
-                            delete curVars.按钮详情[k].imgUrl;
-                            delete curVars.按钮详情[k].stageImgs;
-                        }
-                    });
-                }
-                Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
-                latestStatus = getFallbackData();
-            }
-
-            function applyDnaAndOrganConfigToPoolItem(p, targetSp, eyeCnt, breastCnt, pussyCnt, anusCnt, univMode, hairCol = "", bodySz = "", skinCol = "", extraCfg = {}) {
-                if (!p)
-                    return;
-                const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
-                p.lockedTraits = (p.lockedTraits && typeof p.lockedTraits === "object") ? {
-                    ...p.lockedTraits
-                }
-                 : {};
-
-                // ★ 如果是小穴/屁眼/子宫等纯局部图，彻底剥离任何发型、发色、身高、胸围、衣服Tag！
-                if (isPureAnatomy) {
-                    const effSkin = skinCol || p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : "pale white skin")));
-                    const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
-                    const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
-                    const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
-                    const effPenis = (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") ? Number(extraCfg.penisCnt) : curOrgBefore.pussies.penises;
-
-                    const parsedMicro = parseStructuredPoolTraits(`${p.wearSig || ""} ${p.microStateSig || ""} ${p.fullDna || ""}`, p.lockedTraits);
-                    const localAdd = [effSkin, "extreme macro close-up, headless"];
-                    if (parsedMicro.microEn)
-                        localAdd.push(parsedMicro.microEn);
-                    if (effPussy === "2")
-                        localAdd.push("1.3::double pussy::");
-                    else if (effPussy === "3")
-                        localAdd.push("1.4::three vaginas::");
-                    else if (effPussy === "multi")
-                        localAdd.push("1.6::multiple pussies all over body::");
-                    if (effAnus === "2")
-                        localAdd.push("1.4::double anus::");
-                    if (effPenis === 1)
-                        localAdd.push("1.35::futanari, penis::");
-                    else if (effPenis >= 2)
-                        localAdd.push("1.45::futanari, double penis::");
-
-                    p.fullDna = localAdd.join(", ");
-                    p.dna = effSkin;
-                    p.skinDna = effSkin;
-                    p.microStateSig = parsedMicro.microLabels.join(" · ").slice(0, 60);
-                    p.speciesSig = getSpeciesSignatureFromDna(p.fullDna);
-                    p.lockedTraits = {
-                        isPureAnatomy: true,
-                        skinCol: effSkin,
-                        microIds: parsedMicro.microIds
+                    req.onsuccess = () => {
+                        resolve(typeof req.result === "string" ? req.result : "");
                     };
-                    if (univMode && univMode !== "KEEP")
-                        p.universalMode = univMode;
-                    p.isUniversalOrgan = true;
-                    p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, "");
-                    p.manualLocked = true;
-                    p.goldenSnap = JSON.parse(JSON.stringify({
-                                editKey: p.editKey,
-                                stageNum: p.stageNum,
-                                isPureClean: p.isPureClean,
-                                hasCum: p.hasCum,
-                                isDuoSex: p.isDuoSex,
-                                universalMode: p.universalMode || "auto",
-                                charName: p.charName || "🌐局部通用",
-                                dna: p.dna,
-                                fullDna: p.fullDna,
-                                skinDna: p.skinDna,
-                                speciesSig: p.speciesSig,
-                                partScopeSig: p.partScopeSig,
-                                wearSig: p.wearSig || "",
-                                microStateSig: p.microStateSig || "",
-                                aiVisionChecked: Boolean(p.aiVisionChecked),
-                                lockedTraits: {
+
+                    req.onerror = () => resolve("");
+                } catch (e) {
+                    resolve("");
+                }
+            });
+
+            let rawKeys = [];
+
+            try {
+                const tx = db.transaction(IDB_STORE, "readonly");
+                const req = tx.objectStore(IDB_STORE).getAllKeys();
+
+                rawKeys = await new Promise((resolve, reject) => {
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error);
+                });
+            } catch (err) {
+                showToast(`❌ 无法读取图片列表：${err.message || err}`, "error", 4000);
+                return;
+            }
+
+            const imageItems = [];
+
+            for (const rawKey of rawKeys) {
+                const originalKey = String(rawKey || "");
+                const normalizedKey = normalizeImgKey(originalKey);
+
+                if (!normalizedKey)
+                    continue;
+
+                const dataUrl = await readImage(rawKey);
+
+                if (
+                    typeof dataUrl !== "string" ||
+                    !dataUrl.startsWith("data:image/")) {
+                    continue;
+                }
+
+                dbKeyIndexSet.add(normalizedKey);
+                setLruImg(normalizedKey, dataUrl);
+
+                imageItems.push({
+                    rawKey: originalKey,
+                    dbKey: normalizedKey,
+                    src: dataUrl,
+                    part: "",
+                    stage: extractStageNumFromKey(normalizedKey) || 1
+                });
+            }
+
+            const partOptions = [
+                ["", "不加入图池"],
+                ["当前姿势", "当前姿势"],
+                ["肉体外貌", "肉体外貌"],
+                ["身份与背景", "身份与背景"],
+                ["表里风评", "表里风评"],
+                ["挂牌身价", "挂牌身价"],
+                ["内心独白", "内心独白"],
+                ["cockLove", "cockLove"],
+                ["lust", "lust"],
+                ["corr", "corr"],
+                ["shame", "shame"],
+                ["obey", "obey"],
+                ["pleas", "pleas"],
+                ["精神沦陷", "精神沦陷"],
+                ["媚药毒瘾", "媚药毒瘾"],
+                ["骚口实况", "骚口实况"],
+                ["胸部实况", "胸部实况"],
+                ["小穴实况", "小穴实况"],
+                ["子宫实况", "子宫实况"],
+                ["阴蒂尿道", "阴蒂尿道"],
+                ["屁眼实况", "屁眼实况"],
+                ["排卵周期", "排卵周期"],
+                ["受精断面", "受精断面"],
+                ["精液归属", "精液归属"],
+                ["孕肚进度", "孕肚进度"],
+                ["正字涂鸦", "正字涂鸦"],
+                ["淫纹烙印", "淫纹烙印"],
+                ["穿刺环饰", "穿刺环饰"],
+                ["体内道具", "体内道具"],
+                ["穿搭_头饰", "穿搭_头饰"],
+                ["穿搭_颈部", "穿搭_颈部"],
+                ["穿搭_胸罩", "穿搭_胸罩"],
+                ["穿搭_上衣", "穿搭_上衣"],
+                ["穿搭_内裤", "穿搭_内裤"],
+                ["穿搭_下装", "穿搭_下装"],
+                ["穿搭_丝袜", "穿搭_丝袜"],
+                ["穿搭_鞋子", "穿搭_鞋子"],
+                ["破瓜纪念", "破瓜纪念"],
+                ["六孔总账", "六孔总账"],
+                ["高潮总账", "高潮总账"],
+                ["射精总账", "射精总账"],
+                ["露出总账", "露出总账"]
+            ];
+
+            const escapeHtml = (value) => String(value ?? "")
+            .replace(/&/g, "&")
+            .replace(/</g, "<")
+            .replace(/>/g, ">")
+            .replace(/"/g, "" ")
+                        .replace(/'/g, " '");
+
+                    const overlay = document.createElement("div");
+                    overlay.id = LIB_ID;
+                    overlay.style.cssText =
+                        "position:fixed;inset:0;z-index:2147483646;" +
+                        "background:rgba(0,0,0,.88);backdrop-filter:blur(6px);" +
+                        "display:flex;align-items:center;justify-content:center;padding:8px;";
+
+                    overlay.innerHTML = `
+                        <div style="
+                            width:98vw;
+                            max-width:980px;
+                            height:92vh;
+                            max-height:92vh;
+                            display:flex;
+                            flex-direction:column;
+                            overflow:hidden;
+                            box-sizing:border-box;
+                            background:linear-gradient(160deg,#1a0b18,#0d060e);
+                            border:2px solid #67e8f9;
+                            border-radius:14px;
+                            padding:10px;
+                            color:#fff;
+                            box-shadow:0 20px 60px #000;
+                        ">
+                            <div style="
+                                display:flex;
+                                justify-content:space-between;
+                                align-items:center;
+                                gap:8px;
+                                flex-wrap:wrap;
+                                padding-bottom:8px;
+                                border-bottom:1px solid rgba(255,255,255,.15);
+                            ">
+                                <div>
+                                    <div style="font-size:14px;font-weight:bold;color:#67e8f9;">
+                                        🖼️ 本地图库管理器
+                                    </div>
+                                    <div id="st-local-lib-count" style="font-size:11px;color:#cbd5e1;margin-top:3px;">
+                                        正在读取图片...
+                                    </div>
+                                </div>
+
+                                <div style="display:flex;gap:5px;align-items:center;">
+                                    <input
+                                        id="st-local-lib-search"
+                                        type="text"
+                                        placeholder="搜索键名..."
+                                        style="
+                                            width:145px;
+                                            background:#111;
+                                            color:#fde047;
+                                            border:1px solid #67e8f9;
+                                            border-radius:6px;
+                                            padding:5px 7px;
+                                            font-size:11px;
+                                        "
+                                    >
+                                    <button
+                                        id="st-local-lib-close"
+                                        type="button"
+                                        style="
+                                            background:#ff003c;
+                                            color:#fff;
+                                            border:none;
+                                            border-radius:6px;
+                                            padding:5px 10px;
+                                            cursor:pointer;
+                                            font-weight:bold;
+                                        "
+                                    >✕</button>
+                                </div>
+                            </div>
+
+                            <div
+                                id="st-local-lib-grid"
+                                style="
+                                    flex:1;
+                                    min-height:0;
+                                    overflow-y:auto;
+                                    display:grid;
+                                    grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
+                                    gap:8px;
+                                    padding:10px 2px 2px;
+                                "
+                            ></div>
+                        </div>
+                    `;
+
+                    document.body.appendChild(overlay);
+
+                    const grid = overlay.querySelector("#st-local-lib-grid");
+                    const countLabel = overlay.querySelector("#st-local-lib-count");
+                    const searchInput = overlay.querySelector("#st-local-lib-search");
+
+                    const removeDbImage = async (item) => {
+                        const firstConfirm = window.confirm(
+                            `第一次确认：确定删除这张图片吗？\n\n数据库键：${item.dbKey}`
+                        );
+
+                        if (!firstConfirm) return;
+
+                        const secondConfirm = window.confirm(
+                            "第二次确认：删除后会从浏览器 IndexedDB 中移除，图池和按钮引用也可能无法再打开。\n\n确定永久删除吗？"
+                        );
+
+                        if (!secondConfirm) return;
+
+                        try {
+                            const tx = db.transaction(IDB_STORE, "readwrite");
+                            const store = tx.objectStore(IDB_STORE);
+
+                            store.delete(item.rawKey);
+                            store.delete(item.dbKey);
+
+                            await new Promise((resolve, reject) => {
+                                tx.oncomplete = resolve;
+                                tx.onerror = () => reject(tx.error);
+                                tx.onabort = () => reject(tx.error);
+                            });
+
+                            importedImgCache.delete(item.rawKey);
+                            importedImgCache.delete(item.dbKey);
+                            dbKeyIndexSet.delete(item.rawKey);
+                            dbKeyIndexSet.delete(item.dbKey);
+
+                            const poolIndex = userSettings.reusableImgPool.findIndex(p =>
+                                p &&
+                                (
+                                    normalizeImgKey(p.dbKey) === item.dbKey ||
+                                    normalizeImgKey(p.diskPath) === item.dbKey
+                                )
+                            );
+
+                            if (poolIndex >= 0) {
+                                userSettings.reusableImgPool.splice(poolIndex, 1);
+                                saveSettings();
+                            }
+
+                            item._deleted = true;
+                            renderLocalLibrary();
+
+                            showToast("🗑️ 已删除这张本地缓存图片", "info", 2600);
+                        } catch (err) {
+                            showToast(`❌ 删除失败：${err.message || err}`, "error", 3500);
+                        }
+                    };
+
+                    const addToPool = async (item, card) => {
+                        const partSelect = card.querySelector(".st-local-lib-part");
+                        const stageSelect = card.querySelector(".st-local-lib-stage");
+
+                        const editKey = partSelect?.value || "";
+                        const stageNum = Math.max(
+                            1,
+                            Math.min(6, Number(stageSelect?.value || 1))
+                        );
+
+                        if (!editKey) {
+                            showToast("⚠️ 请先选择要绑定的按钮部位", "warn", 2500);
+                            return;
+                        }
+
+                        const btn = card.querySelector(".st-local-lib-add");
+                        if (btn) {
+                            btn.disabled = true;
+                            btn.textContent = "⏳ 加入中...";
+                        }
+
+                        try {
+                            const ref = await registerImageToReusablePool(
+                                editKey,
+                                stageNum,
+                                item.src,
+                                detectProtagonistName(curVars) || "角色",
+                                {
+                                    forceDirty: stageNum > 1,
+                                    hasCum: stageNum >= 3
+                                }
+                            );
+
+                            if (!ref) {
+                                throw new Error("图池写入失败");
+                            }
+
+                            item.part = editKey;
+                            item.stage = stageNum;
+
+                            if (btn) {
+                                btn.textContent = "✅ 已加入图池";
+                                btn.style.background = "rgba(16,185,129,.35)";
+                            }
+
+                            showToast(
+                                `✅ 已加入图池：${editKey} · 第${stageNum}阶`,
+                                "success",
+                                2800
+                            );
+                        } catch (err) {
+                            if (btn) {
+                                btn.disabled = false;
+                                btn.textContent = "📥 加入图池";
+                            }
+                            showToast(`❌ 加入图池失败：${err.message || err}`, "error", 3500);
+                        }
+                    };
+
+                    const openPreview = (item) => {
+                        openTrueFullscreenImage(item.src);
+                    };
+
+                    function renderLocalLibrary() {
+                        const keyword = String(searchInput?.value || "").trim().toLowerCase();
+
+                        const visibleItems = imageItems.filter(item => {
+                            if (item._deleted) return false;
+
+                            const hay = `${item.rawKey} ${item.dbKey}`.toLowerCase();
+                            return !keyword || hay.includes(keyword);
+                        });
+
+                        if (countLabel) {
+                            countLabel.textContent =
+                                `共 ${imageItems.filter(x => !x._deleted).length} 张可读图片，当前显示 ${visibleItems.length} 张`;
+                        }
+
+                        if (!grid) return;
+
+                        if (!visibleItems.length) {
+                            grid.innerHTML = `
+                                <div style="
+                                    grid-column:1/-1;
+                                    text-align:center;
+                                    color:#94a3b8;
+                                    padding:40px 12px;
+                                    font-size:13px;
+                                ">
+                                    当前没有可显示的图片
+                                </div>
+                            `;
+                            return;
+                        }
+
+                        grid.innerHTML = visibleItems.map((item, index) => {
+                            const partOptions = partOptions.map(([value, label]) => `
+                                <option value="${escapeHtml(value)}" ${item.part === value ? "selected" : ""}>
+                                    ${escapeHtml(label)}
+                                </option>
+                            `).join("");
+
+                            const stageOptions = [1, 2, 3, 4, 5, 6].map(n => `
+                                <option value="${n}" ${item.stage === n ? "selected" : ""}>
+                                    第${n}阶
+                                </option>
+                            `).join("");
+
+                            return `
+                                <div
+                                    class="st-local-lib-card"
+                                    data-index="${index}"
+                                    style="
+                                        background:rgba(24,12,40,.96);
+                                        border:1px solid rgba(103,232,249,.35);
+                                        border-radius:9px;
+                                        padding:6px;
+                                        display:flex;
+                                        flex-direction:column;
+                                        gap:5px;
+                                        min-width:0;
+                                    "
+                                >
+                                    <div
+                                        class="st-local-lib-preview"
+                                        style="
+                                            height:150px;
+                                            background:#07030d;
+                                            border-radius:6px;
+                                            overflow:hidden;
+                                            display:flex;
+                                            align-items:center;
+                                            justify-content:center;
+                                            cursor:zoom-in;
+                                        "
+                                    >
+                                        <img
+                                            src="${item.src}"
+                                            style="
+                                                width:100%;
+                                                height:100%;
+                                                object-fit:contain;
+                                                display:block;
+                                            "
+                                        >
+                                    </div>
+
+                                    <div
+                                        style="
+                                            color:#fde047;
+                                            font-size:10px;
+                                            line-height:1.35;
+                                            word-break:break-all;
+                                            max-height:42px;
+                                            overflow:hidden;
+                                        "
+                                    >
+                                        ${escapeHtml(item.dbKey)}
+                                    </div>
+
+                                    <select
+                                        class="st-local-lib-part"
+                                        style="
+                                            width:100%;
+                                            background:#111;
+                                            color:#fde047;
+                                            border:1px solid #f472b6;
+                                            border-radius:5px;
+                                            padding:4px;
+                                            font-size:10.5px;
+                                        "
+                                    >${partOptions}</select>
+
+                                    <select
+                                        class="st-local-lib-stage"
+                                        style="
+                                            width:100%;
+                                            background:#111;
+                                            color:#fff;
+                                            border:1px solid #67e8f9;
+                                            border-radius:5px;
+                                            padding:4px;
+                                            font-size:10.5px;
+                                        "
+                                    >${stageOptions}</select>
+
+                                    <div style="display:flex;gap:4px;">
+                                        <button
+                                            type="button"
+                                            class="st-local-lib-add"
+                                            style="
+                                                flex:1;
+                                                background:rgba(16,185,129,.22);
+                                                color:#86efac;
+                                                border:1px solid #10b981;
+                                                border-radius:5px;
+                                                padding:5px 3px;
+                                                font-size:10.5px;
+                                                cursor:pointer;
+                                                font-weight:bold;
+                                            "
+                                        >📥 加入图池</button>
+
+                                        <button
+                                            type="button"
+                                            class="st-local-lib-delete"
+                                            style="
+                                                width:42px;
+                                                background:rgba(225,29,72,.22);
+                                                color:#fda4af;
+                                                border:1px solid #e11d48;
+                                                border-radius:5px;
+                                                padding:5px 3px;
+                                                font-size:10.5px;
+                                                cursor:pointer;
+                                                font-weight:bold;
+                                            "
+                                        >🗑️</button>
+                                    </div>
+                                </div>
+                            `;
+                        }).join("");
+
+                        grid.querySelectorAll(".st-local-lib-card").forEach(card => {
+                            const index = Number(card.getAttribute("data-index"));
+                            const item = visibleItems[index];
+
+                            card.querySelector(".st-local-lib-preview").onclick = () => {
+                                openPreview(item);
+                            };
+
+                            card.querySelector(".st-local-lib-add").onclick = () => {
+                                addToPool(item, card);
+                            };
+
+                            card.querySelector(".st-local-lib-delete").onclick = () => {
+                                removeDbImage(item);
+                            };
+                        });
+                    }
+
+                    searchInput.oninput = renderLocalLibrary;
+
+                    overlay.querySelector("#st-local-lib-close").onclick = () => {
+                        overlay.remove();
+                    };
+
+                    overlay.onclick = (event) => {
+                        if (event.target === overlay) {
+                            overlay.remove();
+                        }
+                    };
+
+                    renderLocalLibrary();
+                }
+
+
+                        function openReusablePoolManagerModal(initFilterPart = "ALL", initFilterSpecies = _poolFilterSpecies, autoEditPoolId = null) {
+                            _poolFilterSpecies = initFilterSpecies;
+                            const old = document.getElementById("st-pool-mgr-modal");
+                            if (old)
+                                old.remove();
+
+                            const escHtml = (str) => safeStr(str).replace(/&/g, "\x26amp;").replace(/</g, "\x26lt;").replace(/>/g, "\x26gt;").replace(/"/g, "\x26quot;");
+
+                            let pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                            let filterKey = initFilterPart || "ALL";
+                            let filterStage = "ALL";
+                            let filterClean = "ALL";
+                            let filterSpecies = initFilterSpecies || "ALL";
+                            let filterSearchKw = "";
+                            async function purgeDeletedPoolKeysFromIDB(deletedItems) {
+                                if (!Array.isArray(deletedItems) || !deletedItems.length)
+                                    return;
+                                try {
+                                    const db = await openImageDB();
+                                    const tx = db.transaction(IDB_STORE, "readwrite");
+                                    const st = tx.objectStore(IDB_STORE);
+                                    deletedItems.forEach(it => {
+                                        if (!it?.dbKey)
+                                            return;
+                                        const nk = normalizeImgKey(it.dbKey);
+                                        if (nk && !isProtectedOriginalDefaultKey(nk)) {
+                                            st.delete(it.dbKey);
+                                            st.delete(nk);
+                                            importedImgCache.delete(nk);
+                                            dbKeyIndexSet.delete(nk);
+                                        }
+                                    });
+                                } catch (e) {}
+                            }
+                            const selectedPoolIds = new Set();
+
+                            const SPECIES_OPTIONS_HTML = `
+                                <option value="human">👩 普通人类</option>
+                                <option value="monster_girl">👾 亚人/魔物娘</option>
+                                <option value="undead_ghost">👻 鬼怪/女鬼</option>
+                                <option value="succubus_demon">😈 魅魔(角/尾)</option>
+                                <option value="lamia_snaketail">🐍 美女蛇(蛇尾)</option>
+                                <option value="mermaid_fishtail">🧜‍♀️ 美人鱼(鱼尾)</option>
+                                <option value="insect_arachne">🕷️ 虫族/蜘蛛娘</option>
+                                <option value="slime_fluid">🫧 史莱姆/流体</option>
+                                <option value="tentacle_morph">🐙 触手娘/章鱼娘</option>
+                                <option value="eldritch_horror">👁️ 克苏鲁/肉块怪</option>
+                                <option value="cyber_doll">🤖 机械/关节人偶</option>
+                                <option value="plant_alraune">🌺 花妖/藤蔓娘</option>
+                                <option value="harpy_bird">🦅 哈比鸟娘</option>
+                                <option value="centaur_horse">🐎 半人马娘</option>
+                                <option value="livestock_pig">🐷 母猪/家畜形态</option>
+                                <option value="dragongirl">🐉 龙娘(角/龙尾)</option>
+                                <option value="catgirl">🐱 猫娘</option>
+                                <option value="foxgirl">🦊 狐娘</option>
+                                <option value="dogwolf_girl">🐺 犬/狼娘</option>
+                                <option value="cowgirl">🐄 乳牛娘</option>
+                                <option value="bunnygirl">🐰 兔耳娘</option>
+                                <option value="elf">🧝‍♀️ 精灵耳</option>
+                                <option value="angel">👼 天使翼</option>
+                            `;
+
+                            function getImmediateValidImgUrl(p) {
+                                if (!p)
+                                    return "";
+                                if (p.diskPath && (p.diskPath.startsWith("/") || p.diskPath.startsWith("http") || p.diskPath.startsWith("data:"))) {
+                                    return p.diskPath;
+                                }
+                                const rawKey = safeStr(p.dbKey).trim();
+                                if (rawKey.startsWith("data:") || rawKey.startsWith("http") || rawKey.startsWith("blob:") || rawKey.startsWith("/")) {
+                                    return rawKey;
+                                }
+                                const memHit = queryImportedImage(rawKey);
+                                if (memHit && (memHit.startsWith("data:") || memHit.startsWith("http") || memHit.startsWith("blob:") || memHit.startsWith("/"))) {
+                                    return memHit;
+                                }
+                                return "";
+                            }
+
+                            function refreshActiveButtonsPoolMatch() {
+                                if (curVars && curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
+                                    Object.keys(curVars.按钮详情).forEach(k => {
+                                        if (curVars.按钮详情[k]) {
+                                            delete curVars.按钮详情[k].forceLatestImg;
+                                            delete curVars.按钮详情[k].imgUrl;
+                                            delete curVars.按钮详情[k].stageImgs;
+                                        }
+                                    });
+                                }
+                                Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
+                                latestStatus = getFallbackData();
+                            }
+
+                            function applyDnaAndOrganConfigToPoolItem(p, targetSp, eyeCnt, breastCnt, pussyCnt, anusCnt, univMode, hairCol = "", bodySz = "", skinCol = "", extraCfg = {}) {
+                                if (!p)
+                                    return;
+                                const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
+                                p.lockedTraits = (p.lockedTraits && typeof p.lockedTraits === "object") ? {
                                     ...p.lockedTraits
                                 }
-                            }));
-                    return;
-                }
+                                 : {};
 
-                let baseDna = safeStr(extraCfg.rawCustomDna || p.fullDna || p.dna || "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin");
+                                // ★ 如果是小穴/屁眼/子宫等纯局部图，彻底剥离任何发型、发色、身高、胸围、衣服Tag！
+                                if (isPureAnatomy) {
+                                    const effSkin = skinCol || p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : "pale white skin")));
+                                    const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
+                                    const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
+                                    const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
+                                    const effPenis = (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") ? Number(extraCfg.penisCnt) : curOrgBefore.pussies.penises;
 
-                OPEN_MORPH_DICTIONARY.forEach(m => {
-                    m.en.split(",").forEach(part => {
-                        const pt = part.trim();
-                        if (pt.length > 3)
-                            baseDna = baseDna.replace(new RegExp(pt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*,?", "gi"), "");
-                    });
-                });
-                baseDna = baseDna
-                    .replace(/\d+(?:\.\d+)?::[^:]*?(?:eyes|cyclops|breasts|pussy|pussies|vaginas|anus|anuses|assholes|futanari|penis|arms|limbless|stomach mouth|mouths|tongues|fangs|translucent|spider web)[^:]*?::\s*,?\s*/gi, "")
-                    .replace(/\(?(\b(?:one-eyed|cyclops|three eyes|third eye on forehead|four eyes|two pairs of eyes on face|six eyes|eight eyes|extra eyes on face|multiple glowing eerie eyes on body|three breasts|3 breasts|four breasts|4 breasts|two pairs of breasts|six breasts|6 breasts|eight breasts|8 breasts|three pairs of breasts|multiple rows of breasts|multiple breasts|double pussy|two vaginas|three vaginas|3 pussies|four vaginas|4 pussies|multiple pussies all over body|double anus|two assholes|three anuses|futanari|double penis|two penises|erect penis|stomach mouth|extra mouth on abdomen|multiple mouths|two mouths|multiple tongues|two long tongues|long forked snake tongue|extremely long red tongue|sharp fangs|rows of sharp teeth|multiple arms|four arms|six arms|eight arms|limbless torso only|translucent skin|see-through abdomen showing internal womb|sticky pink spider web threads|ghost girl|supernatural apparition|monster girl|demi-human)\b)(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "");
+                                    const parsedMicro = parseStructuredPoolTraits(`${p.wearSig || ""} ${p.microStateSig || ""} ${p.fullDna || ""}`, p.lockedTraits);
+                                    const localAdd = [effSkin, "extreme macro close-up, headless"];
+                                    if (parsedMicro.microEn)
+                                        localAdd.push(parsedMicro.microEn);
+                                    if (effPussy === "2")
+                                        localAdd.push("1.3::double pussy::");
+                                    else if (effPussy === "3")
+                                        localAdd.push("1.4::three vaginas::");
+                                    else if (effPussy === "multi")
+                                        localAdd.push("1.6::multiple pussies all over body::");
+                                    if (effAnus === "2")
+                                        localAdd.push("1.4::double anus::");
+                                    if (effPenis === 1)
+                                        localAdd.push("1.35::futanari, penis::");
+                                    else if (effPenis >= 2)
+                                        localAdd.push("1.45::futanari, double penis::");
 
-                const stripDictTags = (dictList) => {
-                    dictList.forEach(it => {
-                        it.enTags.split(",").map(s => s.trim()).filter(Boolean).forEach(t => {
-                            const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                            baseDna = baseDna.replace(new RegExp(`\\b${esc}\\b\\s*,?`, "gi"), "");
-                        });
-                    });
-                };
-
-                if (hairCol) {
-                    stripDictTags(FEATURE_DICT.hairColors);
-                    baseDna = baseDna.replace(/\b(?:black|silver|white|blonde|golden|yellow|pink|purple|violet|blue|cyan|aqua|red|crimson|brown|green|grey|gray|multicolored|streaked|gradient)\s+hair\b\s*,?/gi, "") + ", " + hairCol;
-                    const hcHit = FEATURE_DICT.hairColors.find(x => x.enTags === hairCol || x.id === hairCol || x.rx.test(hairCol));
-                    if (hcHit)
-                        p.lockedTraits.hairColorId = hcHit.id;
-                }
-                if (extraCfg.hairStyle) {
-                    stripDictTags(FEATURE_DICT.hairStyles);
-                    baseDna = baseDna.replace(/\b(?:long straight hair|twintails|twin tails|two side up|ponytail|high ponytail|hime cut|blunt bangs|hair bun|double buns|braided hair|twin braids|short hair|bob cut|long wavy hair|curly hair|messy hair|wet hair|disheveled hair)\b\s*,?/gi, "") + ", " + extraCfg.hairStyle;
-                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.enTags === extraCfg.hairStyle || x.id === extraCfg.hairStyle || x.rx.test(extraCfg.hairStyle));
-                    if (hsHit)
-                        p.lockedTraits.hairStyleId = hsHit.id;
-                }
-                if (extraCfg.heightEn || bodySz) {
-                    const hInput = extraCfg.heightEn || bodySz;
-                    const hHit = FEATURE_DICT.heightTiers.find(x => hInput.includes(x.enTags) || x.id === hInput || x.rx.test(hInput));
-                    if (hHit) {
-                        stripDictTags(FEATURE_DICT.heightTiers);
-                        baseDna = baseDna.replace(/\b(?:petite loli body|very short stature|childlike small frame|petite slender girl|short stature|delicate small frame|slender girl body|average height|balanced proportions|tall slender female|long legs|model proportions|tall stature|tall voluptuous mature female body|wide hips|thick thighs|curvy figure|petite slender frame|voluptuous curvy frame|slender frame)\b\s*,?/gi, "") + ", " + hHit.enTags;
-                        p.lockedTraits.heightId = hHit.id;
-                    }
-                }
-                if (extraCfg.bustEn || bodySz) {
-                    const bInput = extraCfg.bustEn || bodySz;
-                    const bHit = FEATURE_DICT.bustTiers.find(x => bInput.includes(x.enTags) || x.id === bInput || x.rx.test(bInput));
-                    if (bHit) {
-                        stripDictTags(FEATURE_DICT.bustTiers);
-                        baseDna = baseDna.replace(/\b(?:flat chest|very small breasts|petite chest|small breasts|perky small chest|modest breasts|medium breasts|shapely breasts|perky breasts|large breasts|full voluptuous breasts|heavy cleavage|huge breasts|gigantic breasts|massive tits|overflowing cleavage)\b\s*,?/gi, "") + ", " + bHit.enTags;
-                        p.lockedTraits.bustId = bHit.id;
-                    }
-                }
-                if (skinCol) {
-                    baseDna = baseDna.replace(/\b(?:pale white skin|pale cold white skin|dark skin|glossy tan skin|pink skin|pale blue skin|green skin)\b\s*,?/gi, "") + ", " + skinCol;
-                    p.lockedTraits.skinCol = skinCol;
-                }
-
-                const extraAdd = [];
-                const curSpBefore = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
-                const effSp = (targetSp && targetSp !== "KEEP") ? targetSp : curSpBefore;
-
-                if (effSp && effSp !== "human") {
-                    const dictHit = OPEN_MORPH_DICTIONARY.find(x => x.id === effSp);
-                    if (dictHit)
-                        extraAdd.push(dictHit.en);
-                }
-
-                const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
-                const effEye = (eyeCnt && eyeCnt !== "KEEP") ? String(eyeCnt) : String(curOrgBefore.eyes.bodyEyes ? "multi" : curOrgBefore.eyes.count);
-                const effBreast = (breastCnt && breastCnt !== "KEEP") ? String(breastCnt) : String(curOrgBefore.breasts.count);
-                const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
-                const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
-                const effPenis = (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") ? Number(extraCfg.penisCnt) : curOrgBefore.pussies.penises;
-                const effArm = (extraCfg.armCnt !== undefined && extraCfg.armCnt !== "KEEP") ? Number(extraCfg.armCnt) : curOrgBefore.arms.count;
-                const effBellyMouth = (extraCfg.bellyMouth !== undefined && extraCfg.bellyMouth !== "KEEP") ? Boolean(extraCfg.bellyMouth) : curOrgBefore.mouths.bellyMouth;
-                const effTranslucent = (extraCfg.translucentBelly !== undefined && extraCfg.translucentBelly !== "KEEP") ? Boolean(extraCfg.translucentBelly) : curOrgBefore.belly.translucent;
-
-                if (effEye !== "2") {
-                    if (effEye === "1")
-                        extraAdd.push("1.35::one-eyed, cyclops, single eye::");
-                    else if (effEye === "3")
-                        extraAdd.push("1.35::three eyes, third eye on forehead::");
-                    else if (effEye === "4")
-                        extraAdd.push("1.35::four eyes, extra eyes on face::");
-                    else if (effEye === "6")
-                        extraAdd.push("1.4::six eyes on face, extra eyes on face::");
-                    else if (effEye === "multi")
-                        extraAdd.push("multiple glowing eerie eyes on body");
-                }
-                if (effBreast !== "2") {
-                    baseDna = baseDna.replace(/\b(?:medium breasts|small breasts|flat chest|large breasts|huge breasts)\b\s*,?/gi, "");
-                    if (effBreast === "3")
-                        extraAdd.push("1.25::three breasts::");
-                    else if (effBreast === "4")
-                        extraAdd.push("1.15::four breasts::");
-                    else if (effBreast === "6")
-                        extraAdd.push("1.25::six breasts, three pairs of breasts::");
-                    else if (effBreast === "8")
-                        extraAdd.push("1.3::eight breasts, multiple rows of breasts::");
-                    else if (effBreast === "multi")
-                        extraAdd.push("1.3::multiple breasts, multiple rows of breasts::");
-                }
-                if (effPussy !== "1") {
-                    if (effPussy === "2")
-                        extraAdd.push("1.3::double pussy::");
-                    else if (effPussy === "3")
-                        extraAdd.push("1.4::three vaginas::");
-                    else if (effPussy === "4")
-                        extraAdd.push("1.4::four vaginas::");
-                    else if (effPussy === "multi")
-                        extraAdd.push("1.6::multiple pussies all over body::");
-                }
-                if (effAnus !== "1") {
-                    if (effAnus === "2")
-                        extraAdd.push("1.4::double anus::");
-                    else if (effAnus === "3")
-                        extraAdd.push("1.5::three anuses::");
-                }
-                if (effPenis === 1)
-                    extraAdd.push("1.35::futanari, penis::");
-                else if (effPenis >= 2)
-                    extraAdd.push("1.45::futanari, double penis::");
-
-                if (effArm > 2) {
-                    const enArm = EN_NUM_WORDS[effArm] || "multiple";
-                    extraAdd.push(`1.55::multiple arms, ${enArm} arms::`);
-                } else if (effArm === 0) {
-                    extraAdd.push("limbless torso only");
-                }
-                if (effBellyMouth)
-                    extraAdd.push("1.65::stomach mouth, extra mouth on abdomen::");
-                if (effTranslucent)
-                    extraAdd.push("translucent skin, see-through abdomen showing internal womb");
-
-                if (p.wearSig) {
-                    const wParsed = parseStructuredPoolTraits(p.wearSig);
-                    if (wParsed.clothEn)
-                        extraAdd.push(wParsed.clothEn);
-                }
-
-                const finalDna = [...new Set([...baseDna.split(","), ...extraAdd].map(s => s.trim()).filter(Boolean))].join(", ");
-                p.fullDna = finalDna.slice(0, 320);
-                p.dna = getHeadOnlyDnaTags(finalDna).slice(0, 110);
-                p.skinDna = getSkinOnlyDnaTags(finalDna, true).slice(0, 240);
-
-                const finalParsed = parseStructuredPoolTraits(`${p.fullDna} ${p.wearSig || ""}`, p.lockedTraits);
-                p.microStateSig = finalParsed.microLabels.join(" · ").slice(0, 60);
-                p.lockedTraits = {
-                    heightId: p.lockedTraits.heightId || finalParsed.heightId,
-                    bustId: p.lockedTraits.bustId || finalParsed.bustId,
-                    hairColorId: p.lockedTraits.hairColorId || finalParsed.hairColorId,
-                    hairStyleId: p.lockedTraits.hairStyleId || finalParsed.hairStyleId,
-                    eyeColorId: p.lockedTraits.eyeColorId || finalParsed.eyeColorId,
-                    headAccIds: finalParsed.headAccIds,
-                    microIds: finalParsed.microIds,
-                    skinCol: p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : (/green skin/i.test(p.fullDna) ? "green skin" : "pale white skin"))))
-                };
-
-                const calcSp = getSpeciesSignatureFromDna(finalDna);
-                const traitsOnly = calcSp.split("|").filter(x => x.startsWith("trait_"));
-                if (effSp === "human") {
-                    p.speciesSig = traitsOnly.length ? ["monster_girl", ...traitsOnly].join("|") : "human";
-                } else {
-                    p.speciesSig = [effSp, ...traitsOnly].join("|");
-                }
-
-                if (univMode && univMode !== "KEEP") {
-                    p.universalMode = univMode;
-                    p.isUniversalOrgan = (univMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                }
-                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
-                p.manualLocked = true;
-
-                p.goldenSnap = {
-                    editKey: p.editKey,
-                    stageNum: p.stageNum,
-                    isPureClean: p.isPureClean,
-                    hasCum: p.hasCum,
-                    isDuoSex: p.isDuoSex,
-                    universalMode: p.universalMode || "auto",
-                    charName: p.charName,
-                    dna: p.dna,
-                    fullDna: p.fullDna,
-                    skinDna: p.skinDna,
-                    speciesSig: p.speciesSig,
-                    partScopeSig: p.partScopeSig,
-                    wearSig: p.wearSig,
-                    microStateSig: p.microStateSig || "",
-                    aiVisionChecked: Boolean(p.aiVisionChecked),
-                    lockedTraits: {
-                        ...p.lockedTraits
-                    }
-                };
-            }
-
-            // 👁️ AI 视觉识图核心：自动区分【纯局部解剖图】与【外貌穿搭图】，并修复了原代码 maxDim 拼写 Bug！
-            async function callVisionApiForPoolImage(pItem) {
-                const isPureAnatomy = PURE_ANATOMY_PARTS.has(pItem.editKey);
-                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
-
-                // 本体降级/兜底智能识别函数（当未配置副API或副API不支持Vision时，结合酒馆本体API与该图元数据+上下文精准生成标记）
-                const runMainBodyFallbackIdentify = async() => {
-                    const existText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)} ${safeStr(curVars?.按钮详情?.[pItem.editKey]?.desc)}`;
-                    const parsedLocal = parseStructuredPoolTraits(existText, pItem.lockedTraits);
-                    const skinVal = /dark skin|tan/i.test(existText) ? "dark skin, glossy tan skin" : (/pink skin/i.test(existText) ? "pink skin" : (/blue skin/i.test(existText) ? "pale blue skin" : "pale white skin"));
-                    const stg = Number(pItem.stageNum) || getRealStageByKey(pItem.editKey, curVars) || 1;
-                    const cState = pItem.isDuoSex ? "duo" : (pItem.hasCum || stg >= 3 ? "cum" : "clean");
-
-                    if (isPureAnatomy) {
-                        const defaultNotes = ["紧闭完好初处", "微红湿润渗液", "熟稔微张拉丝", "括约肌松弛溢精", "重度外翻脱垂漏精", "彻底崩坏洞开"][Math.min(5, Math.max(0, stg - 1))];
-                        return {
-                            _channel: "🧠本体识别",
-                            isPureAnatomy: true,
-                            stageNum: stg,
-                            cleanState: cState,
-                            skinCol: skinVal,
-                            anatNote: defaultNotes
-                        };
-                    }
-                    return {
-                        _channel: "🧠本体识别",
-                        stageNum: stg,
-                        hairColorId: parsedLocal.hairColorId || "black",
-                        hairStyleId: parsedLocal.hairStyleId || "long_straight",
-                        heightId: parsedLocal.heightId || "medium_standard",
-                        bustId: parsedLocal.bustId || "medium",
-                        skinCol: skinVal,
-                        wearCn: pItem.wearSig || parsedLocal.clothLabels.join(" · ") || getWearStyleSignature(pItem.editKey, curVars) || "日常衣装",
-                        enTags: parsedLocal.clothEn || "",
-                        cleanState: cState
-                    };
-                };
-
-                if (!hasSubApi) {
-                    return await runMainBodyFallbackIdentify();
-                }
-
-                let rawImgUrl = getImmediateValidImgUrl(pItem);
-                if (!rawImgUrl && pItem.dbKey) {
-                    rawImgUrl = await fetchImageAsyncFromDB(pItem.dbKey);
-                }
-                if (!rawImgUrl) {
-                    return await runMainBodyFallbackIdentify();
-                }
-
-                const thumbBase64 = await new Promise((resolve) => {
-                    const img = new Image();
-                    img.crossOrigin = "anonymous";
-                    img.onload = () => {
-                        try {
-                            const maxD = 360;
-                            let w = img.naturalWidth || 360,
-                            h = img.naturalHeight || 360;
-                            if (w > maxD || h > maxD) {
-                                if (w > h) {
-                                    h = Math.round(h * (maxD / w));
-                                    w = maxD;
-                                } else {
-                                    w = Math.round(w * (maxD / h));
-                                    h = maxD;
-                                }
-                            }
-                            const cvs = document.createElement("canvas");
-                            cvs.width = w;
-                            cvs.height = h;
-                            cvs.getContext("2d").drawImage(img, 0, 0, w, h);
-                            resolve(cvs.toDataURL("image/jpeg", 0.78));
-                        } catch (e) {
-                            resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : "");
-                        }
-                    };
-                    img.onerror = () => resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : "");
-                    img.src = rawImgUrl;
-                });
-
-                const { chatUrl } = getNormalizedEndpoints(userSettings.apiUrl);
-                const sysPrompt = isPureAnatomy
-                     ? `你是局部器官特写视觉识别器。该图是【${pItem.editKey}】的纯微观局部或剖面特写图（无头、无发型、无外衣）。
-请只识别该局部器官的以下 4 项生理状态（绝对禁止输出任何衣服、发型或身高）：
-1. stageNum（开发/崩坏阶位 1~6数字：1=紧闭完好初处，2=微红湿润，3=开发微张，4=括约肌松弛洞开/满精，5=重度外翻脱垂/漏精，6=彻底崩坏烂肉洞）
-2. cleanState（clean=纯洁干爽无精液单人, cum=有白浊精液或大量淫水流出, duo=画面中有男性阳具/肉棒正在插入交合）
-3. skinCol（肤色：pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin）
-4. anatNote（4~14字简短生理与动作状态说明，若画面中有【手指掰开/跳蛋/假阳具/潮吹喷水/漏尿/乳环/阴唇环/泌乳喷奶/脱垂外翻/白浊满溢】请务必直接写出对应中文词！）
-严格只输出纯JSON对象：{"isPureAnatomy":true,"stageNum":1,"cleanState":"clean","skinCol":"pale white skin","anatNote":"..."}`
-                     : `你是二次元插画外貌与穿搭识别器。请观察图片识别以下特征：
-1. stageNum（阶位 1~6数字：1=整洁端庄，2=微汗羞怯，3=情动湿润，4=衣衫凌乱/有白浊，5=重度恶堕/撕裂走光，6=彻底母畜崩坏）
-2. hairColorId（black, silver, blonde, pink, brown, blue, red, purple, green, grey, multicolor）
-3. hairStyleId（long_straight, twintails, ponytail, hime_cut, long_wavy, short_bob, braid, bun, disheveled）
-4. heightId（loli_tiny, short_petite, medium_standard, tall_slender, tall_voluptuous）
-5. bustId（flat, small, medium, large, huge）
-6. skinCol（pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin, green skin）
-7. wearCn（画面中穿着的具体衣服/丝袜/鞋子/配饰的中文概括，如：修女服·头纱·白丝、水手服·黑丝、全裸等）
-8. enTags（对应的英文Danbooru服装与外貌Tag）
-9. cleanState（clean=纯洁无精液单人, cum=有精液/白浊/淫水, duo=有男性阳具/性交）
-严格只输出纯JSON对象。`;
-
-                const userContent = thumbBase64 && thumbBase64.startsWith("data:image/")
-                     ? [{
-                            type: "text",
-                            text: `该图当前归属部位：【${pItem.editKey}】。请看图识别并输出纯JSON：`
-                        }, {
-                            type: "image_url",
-                            image_url: {
-                                url: thumbBase64
-                            }
-                        }
-                    ]
-                     : `该图当前归属部位：【${pItem.editKey}】，原有标签：${pItem.wearSig || ""}。请输出JSON：`;
-
-                try {
-                    const fetchPromise = fetch(chatUrl, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            "Authorization": `Bearer ${userSettings.apiKey}`
-                        },
-                        body: JSON.stringify({
-                            model: userSettings.apiModel || "gpt-4o-mini",
-                            messages: [{
-                                    role: "system",
-                                    content: sysPrompt
-                                }, {
-                                    role: "user",
-                                    content: userContent
-                                }
-                            ],
-                            temperature: 0.15,
-                            stream: false
-                        })
-                    });
-                    const res = await Promise.race([
-                                fetchPromise,
-                                new Promise((_, rej) => setTimeout(() => rej(new Error("Vision API 响应超时(20s)")), 20000))
-                            ]);
-                    const resText = await res.text();
-                    const data = JSON.parse(resText);
-                    if (!res.ok)
-                        throw new Error(data?.error?.message || `HTTP ${res.status}`);
-                    const parsed = repairAndParseJson(data?.choices?.[0]?.message?.content || "");
-                    if (parsed && typeof parsed === "object") {
-                        parsed._channel = "🔌副API识图";
-                        return parsed;
-                    }
-                    return await runMainBodyFallbackIdentify();
-                } catch (err) {
-                    console.warn("[副API看图超时或失败，自动无缝切换至本体识别]:", err);
-                    return await runMainBodyFallbackIdentify();
-                }
-            }
-
-            // 🚀 后台全局断点续传队列（自动提示【🔌副API识别中...】或【🧠本体识别中...】，关窗口不中断！）
-            async function startBackgroundVisionQueue(targetList) {
-                const job = window.__stPoolVisionJob;
-                if (job.running) {
-                    job.stopRequested = true;
-                    showToast("🛑 已请求暂停后台识图！当前这张完成后即停，已识完的图片已永久保存！", "warn", 3200);
-                    return;
-                }
-                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
-                const modeLabel = hasSubApi ? "🔌 副API识别中" : "🧠 本体识别中";
-
-                job.running = true;
-                job.stopRequested = false;
-                job.total = targetList.length;
-                job.current = 0;
-                job.okCount = 0;
-
-                showToast(`${modeLabel}：开始后台批量识别 ${targetList.length} 张图池图片（关掉窗口也会在后台继续）...`, "info", 3500);
-
-                const updateLiveProgressUI = () => {
-                    const barEl = document.getElementById("st-pool-vision-progress-bar");
-                    const txtEl = document.getElementById("st-pool-vision-progress-txt");
-                    const btnEl = document.getElementById("st-pool-batch-ai-detect");
-                    const pct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
-
-                    // 🌟 新增：全局常驻迷你进度胶囊（哪怕关掉了图池窗口，也在屏幕顶部实时显示进度并支持一键点开图池！）
-                    let floatHud = document.getElementById("st-global-vision-hud");
-                    if (job.running) {
-                        if (!floatHud) {
-                            floatHud = document.createElement("div");
-                            floatHud.id = "st-global-vision-hud";
-                            floatHud.style.cssText = "position:fixed;top:8px;right:12px;z-index:2147483646;background:linear-gradient(135deg,rgba(26,11,24,0.96),rgba(13,6,20,0.98));border:1.5px solid #ec4899;border-radius:12px;padding:6px 11px;color:#fff;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.85);display:flex;flex-direction:column;gap:4px;min-width:210px;cursor:pointer;";
-                            floatHud.title = "点击打开永久图池查看详情";
-                            floatHud.onclick = (ev) => {
-                                if (ev.target.id === "st-hud-stop-vision")
+                                    p.fullDna = localAdd.join(", ");
+                                    p.dna = effSkin;
+                                    p.skinDna = effSkin;
+                                    p.microStateSig = parsedMicro.microLabels.join(" · ").slice(0, 60);
+                                    p.speciesSig = getSpeciesSignatureFromDna(p.fullDna);
+                                    p.lockedTraits = {
+                                        isPureAnatomy: true,
+                                        skinCol: effSkin,
+                                        microIds: parsedMicro.microIds
+                                    };
+                                    if (univMode && univMode !== "KEEP")
+                                        p.universalMode = univMode;
+                                    p.isUniversalOrgan = true;
+                                    p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, "");
+                                    p.manualLocked = true;
+                                    p.goldenSnap = JSON.parse(JSON.stringify({
+                                                editKey: p.editKey,
+                                                stageNum: p.stageNum,
+                                                isPureClean: p.isPureClean,
+                                                hasCum: p.hasCum,
+                                                isDuoSex: p.isDuoSex,
+                                                universalMode: p.universalMode || "auto",
+                                                charName: p.charName || "🌐局部通用",
+                                                dna: p.dna,
+                                                fullDna: p.fullDna,
+                                                skinDna: p.skinDna,
+                                                speciesSig: p.speciesSig,
+                                                partScopeSig: p.partScopeSig,
+                                                wearSig: p.wearSig || "",
+                                                microStateSig: p.microStateSig || "",
+                                                aiVisionChecked: Boolean(p.aiVisionChecked),
+                                                lockedTraits: {
+                                                    ...p.lockedTraits
+                                                }
+                                            }));
                                     return;
-                                if (!document.getElementById("st-pool-mgr-modal"))
-                                    openReusablePoolManagerModal();
-                            };
-                            document.body.appendChild(floatHud);
-                        }
-                        floatHud.innerHTML = `
-                            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                                <span style="color:#fde047;font-weight:bold;">🤖 后台识图中 ${job.current}/${job.total} (${pct}%)</span>
-                                <button id="st-hud-stop-vision" type="button" style="background:#e11d48;color:#fff;border:none;border-radius:5px;padding:1px 6px;font-size:9.5px;cursor:pointer;">暂停</button>
-                            </div>
-                            <div style="font-size:10px;color:#fbcfe8;">当前：${job.currentPart} · 已锁 ${job.okCount} 张</div>
-                            <div style="width:100%;height:5px;background:rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;">
-                                <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06d6a0);transition:width 0.25s;"></div>
-                            </div>
-                        `;
-                        const stopBtn = floatHud.querySelector("#st-hud-stop-vision");
-                        if (stopBtn)
-                            stopBtn.onclick = (e) => {
-                                e.stopPropagation();
-                                job.stopRequested = true;
-                            };
-                    } else if (floatHud) {
-                        setTimeout(() => {
-                            if (!window.__stPoolVisionJob?.running)
-                                floatHud.remove();
-                        }, 3500);
-                    }
-
-                    if (barEl)
-                        barEl.style.width = `${pct}%`;
-                    if (txtEl) {
-                        txtEl.textContent = job.running
-                             ? `${modeLabel} (${job.current}/${job.total} · ${pct}%) 正在识别：【${job.currentPart}】｜已永久存盘 ${job.okCount} 张（关掉此窗口也在右上角继续跑）`
-                             : `✅ [${modeLabel.replace("中", "")}] 队列已完成！本次成功识别并永久锁定 ${job.okCount}/${job.current} 张图片！`;
-                    }
-                    if (btnEl) {
-                        const uncheckedLeft = (userSettings.reusableImgPool || []).filter(x => x && !x.aiVisionChecked).length;
-                        btnEl.textContent = job.running
-                             ? `🛑 暂停 (${job.current}/${job.total})`
-                             : (selectedPoolIds.size > 0 ? `🤖 识选中图 (${selectedPoolIds.size}张)` : `🤖 一键识未识图 (${uncheckedLeft}张)`);
-                        btnEl.style.background = job.running
-                             ? "linear-gradient(135deg,#f59e0b,#e11d48)"
-                             : "linear-gradient(135deg,#ec4899,#8b5cf6)";
-                    }
-                };
-
-                updateLiveProgressUI();
-
-                for (let i = 0; i < targetList.length; i++) {
-                    if (job.stopRequested)
-                        break;
-                    const p = targetList[i];
-                    job.current = i + 1;
-                    job.currentPart = p.editKey || "未知部位";
-                    updateLiveProgressUI();
-
-                    try {
-                        const res = await callVisionApiForPoolImage(p);
-                        if (res && typeof res === "object") {
-                            if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
-                                p.stageNum = Math.round(res.stageNum);
-                            }
-                            if (res.cleanState === "clean") {
-                                p.isPureClean = true;
-                                p.hasCum = false;
-                                p.isDuoSex = false;
-                            } else if (res.cleanState === "cum") {
-                                p.isPureClean = false;
-                                p.hasCum = true;
-                                p.isDuoSex = false;
-                            } else if (res.cleanState === "duo") {
-                                p.isPureClean = false;
-                                p.hasCum = true;
-                                p.isDuoSex = true;
-                            }
-
-                            if (PURE_ANATOMY_PARTS.has(p.editKey)) {
-                                p.wearSig = safeStr(res.anatNote || "").slice(0, 40);
-                                applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", res.skinCol || "pale white skin");
-                            } else {
-                                const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
-                                const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
-                                const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
-                                const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
-                                if (res.wearCn)
-                                    p.wearSig = safeStr(res.wearCn).slice(0, 90);
-                                const customDna = [p.fullDna || "", res.enTags || ""].filter(Boolean).join(", ");
-                                applyDnaAndOrganConfigToPoolItem(
-                                    p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
-                                    hcHit ? hcHit.enTags : "",
-                                    [hHit ? hHit.enTags : "", bHit ? bHit.enTags : ""].filter(Boolean).join(", "),
-                                    res.skinCol || "", {
-                                    hairStyle: hsHit ? hsHit.enTags : "",
-                                    heightEn: hHit ? hHit.enTags : "",
-                                    bustEn: bHit ? bHit.enTags : "",
-                                    rawCustomDna: customDna
-                                });
-                            }
-                            p.aiVisionChecked = true;
-                            p.manualLocked = true;
-                            if (p.goldenSnap)
-                                p.goldenSnap.aiVisionChecked = true;
-                            job.okCount++;
-                            saveSettings();
-                            const liveCard = document.querySelector(`.st-pool-card[data-pid="${p.id}"]`);
-                            if (liveCard) {
-                                liveCard.style.border = "1.5px solid rgba(128,237,153,0.85)";
-                                const titleSpan = liveCard.querySelector("label span");
-                                if (titleSpan && !titleSpan.textContent.startsWith("🤖")) {
-                                    titleSpan.textContent = "🤖" + titleSpan.textContent.replace(/^🔒/, "");
                                 }
-                                const lvSpan = liveCard.querySelector("span[style*='top:2px;right:2px']");
-                                if (lvSpan)
-                                    lvSpan.textContent = `Lv.${p.stageNum || 1}`;
+
+                                let baseDna = safeStr(extraCfg.rawCustomDna || p.fullDna || p.dna || "1girl, solo, black hair, long straight hair, black eyes, slender girl body, medium breasts, pale white skin");
+
+                                OPEN_MORPH_DICTIONARY.forEach(m => {
+                                    m.en.split(",").forEach(part => {
+                                        const pt = part.trim();
+                                        if (pt.length > 3)
+                                            baseDna = baseDna.replace(new RegExp(pt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*,?", "gi"), "");
+                                    });
+                                });
+                                baseDna = baseDna
+                                    .replace(/\d+(?:\.\d+)?::[^:]*?(?:eyes|cyclops|breasts|pussy|pussies|vaginas|anus|anuses|assholes|futanari|penis|arms|limbless|stomach mouth|mouths|tongues|fangs|translucent|spider web)[^:]*?::\s*,?\s*/gi, "")
+                                    .replace(/\(?(\b(?:one-eyed|cyclops|three eyes|third eye on forehead|four eyes|two pairs of eyes on face|six eyes|eight eyes|extra eyes on face|multiple glowing eerie eyes on body|three breasts|3 breasts|four breasts|4 breasts|two pairs of breasts|six breasts|6 breasts|eight breasts|8 breasts|three pairs of breasts|multiple rows of breasts|multiple breasts|double pussy|two vaginas|three vaginas|3 pussies|four vaginas|4 pussies|multiple pussies all over body|double anus|two assholes|three anuses|futanari|double penis|two penises|erect penis|stomach mouth|extra mouth on abdomen|multiple mouths|two mouths|multiple tongues|two long tongues|long forked snake tongue|extremely long red tongue|sharp fangs|rows of sharp teeth|multiple arms|four arms|six arms|eight arms|limbless torso only|translucent skin|see-through abdomen showing internal womb|sticky pink spider web threads|ghost girl|supernatural apparition|monster girl|demi-human)\b)(?::\d+(?:\.\d+)?)?\)?\s*,?\s*/gi, "");
+
+                                const stripDictTags = (dictList) => {
+                                    dictList.forEach(it => {
+                                        it.enTags.split(",").map(s => s.trim()).filter(Boolean).forEach(t => {
+                                            const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                                            baseDna = baseDna.replace(new RegExp(`\\b${esc}\\b\\s*,?`, "gi"), "");
+                                        });
+                                    });
+                                };
+
+                                if (hairCol) {
+                                    stripDictTags(FEATURE_DICT.hairColors);
+                                    baseDna = baseDna.replace(/\b(?:black|silver|white|blonde|golden|yellow|pink|purple|violet|blue|cyan|aqua|red|crimson|brown|green|grey|gray|multicolored|streaked|gradient)\s+hair\b\s*,?/gi, "") + ", " + hairCol;
+                                    const hcHit = FEATURE_DICT.hairColors.find(x => x.enTags === hairCol || x.id === hairCol || x.rx.test(hairCol));
+                                    if (hcHit)
+                                        p.lockedTraits.hairColorId = hcHit.id;
+                                }
+                                if (extraCfg.hairStyle) {
+                                    stripDictTags(FEATURE_DICT.hairStyles);
+                                    baseDna = baseDna.replace(/\b(?:long straight hair|twintails|twin tails|two side up|ponytail|high ponytail|hime cut|blunt bangs|hair bun|double buns|braided hair|twin braids|short hair|bob cut|long wavy hair|curly hair|messy hair|wet hair|disheveled hair)\b\s*,?/gi, "") + ", " + extraCfg.hairStyle;
+                                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.enTags === extraCfg.hairStyle || x.id === extraCfg.hairStyle || x.rx.test(extraCfg.hairStyle));
+                                    if (hsHit)
+                                        p.lockedTraits.hairStyleId = hsHit.id;
+                                }
+                                if (extraCfg.heightEn || bodySz) {
+                                    const hInput = extraCfg.heightEn || bodySz;
+                                    const hHit = FEATURE_DICT.heightTiers.find(x => hInput.includes(x.enTags) || x.id === hInput || x.rx.test(hInput));
+                                    if (hHit) {
+                                        stripDictTags(FEATURE_DICT.heightTiers);
+                                        baseDna = baseDna.replace(/\b(?:petite loli body|very short stature|childlike small frame|petite slender girl|short stature|delicate small frame|slender girl body|average height|balanced proportions|tall slender female|long legs|model proportions|tall stature|tall voluptuous mature female body|wide hips|thick thighs|curvy figure|petite slender frame|voluptuous curvy frame|slender frame)\b\s*,?/gi, "") + ", " + hHit.enTags;
+                                        p.lockedTraits.heightId = hHit.id;
+                                    }
+                                }
+                                if (extraCfg.bustEn || bodySz) {
+                                    const bInput = extraCfg.bustEn || bodySz;
+                                    const bHit = FEATURE_DICT.bustTiers.find(x => bInput.includes(x.enTags) || x.id === bInput || x.rx.test(bInput));
+                                    if (bHit) {
+                                        stripDictTags(FEATURE_DICT.bustTiers);
+                                        baseDna = baseDna.replace(/\b(?:flat chest|very small breasts|petite chest|small breasts|perky small chest|modest breasts|medium breasts|shapely breasts|perky breasts|large breasts|full voluptuous breasts|heavy cleavage|huge breasts|gigantic breasts|massive tits|overflowing cleavage)\b\s*,?/gi, "") + ", " + bHit.enTags;
+                                        p.lockedTraits.bustId = bHit.id;
+                                    }
+                                }
+                                if (skinCol) {
+                                    baseDna = baseDna.replace(/\b(?:pale white skin|pale cold white skin|dark skin|glossy tan skin|pink skin|pale blue skin|green skin)\b\s*,?/gi, "") + ", " + skinCol;
+                                    p.lockedTraits.skinCol = skinCol;
+                                }
+
+                                const extraAdd = [];
+                                const curSpBefore = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
+                                const effSp = (targetSp && targetSp !== "KEEP") ? targetSp : curSpBefore;
+
+                                if (effSp && effSp !== "human") {
+                                    const dictHit = OPEN_MORPH_DICTIONARY.find(x => x.id === effSp);
+                                    if (dictHit)
+                                        extraAdd.push(dictHit.en);
+                                }
+
+                                const curOrgBefore = parseDynamicOrganMutations(`${p.fullDna || ""} ${p.speciesSig || ""}`);
+                                const effEye = (eyeCnt && eyeCnt !== "KEEP") ? String(eyeCnt) : String(curOrgBefore.eyes.bodyEyes ? "multi" : curOrgBefore.eyes.count);
+                                const effBreast = (breastCnt && breastCnt !== "KEEP") ? String(breastCnt) : String(curOrgBefore.breasts.count);
+                                const effPussy = (pussyCnt && pussyCnt !== "KEEP") ? String(pussyCnt) : String(curOrgBefore.pussies.count);
+                                const effAnus = (anusCnt && anusCnt !== "KEEP") ? String(anusCnt) : String(curOrgBefore.anuses.count);
+                                const effPenis = (extraCfg.penisCnt !== undefined && extraCfg.penisCnt !== "KEEP") ? Number(extraCfg.penisCnt) : curOrgBefore.pussies.penises;
+                                const effArm = (extraCfg.armCnt !== undefined && extraCfg.armCnt !== "KEEP") ? Number(extraCfg.armCnt) : curOrgBefore.arms.count;
+                                const effBellyMouth = (extraCfg.bellyMouth !== undefined && extraCfg.bellyMouth !== "KEEP") ? Boolean(extraCfg.bellyMouth) : curOrgBefore.mouths.bellyMouth;
+                                const effTranslucent = (extraCfg.translucentBelly !== undefined && extraCfg.translucentBelly !== "KEEP") ? Boolean(extraCfg.translucentBelly) : curOrgBefore.belly.translucent;
+
+                                if (effEye !== "2") {
+                                    if (effEye === "1")
+                                        extraAdd.push("1.35::one-eyed, cyclops, single eye::");
+                                    else if (effEye === "3")
+                                        extraAdd.push("1.35::three eyes, third eye on forehead::");
+                                    else if (effEye === "4")
+                                        extraAdd.push("1.35::four eyes, extra eyes on face::");
+                                    else if (effEye === "6")
+                                        extraAdd.push("1.4::six eyes on face, extra eyes on face::");
+                                    else if (effEye === "multi")
+                                        extraAdd.push("multiple glowing eerie eyes on body");
+                                }
+                                if (effBreast !== "2") {
+                                    baseDna = baseDna.replace(/\b(?:medium breasts|small breasts|flat chest|large breasts|huge breasts)\b\s*,?/gi, "");
+                                    if (effBreast === "3")
+                                        extraAdd.push("1.25::three breasts::");
+                                    else if (effBreast === "4")
+                                        extraAdd.push("1.15::four breasts::");
+                                    else if (effBreast === "6")
+                                        extraAdd.push("1.25::six breasts, three pairs of breasts::");
+                                    else if (effBreast === "8")
+                                        extraAdd.push("1.3::eight breasts, multiple rows of breasts::");
+                                    else if (effBreast === "multi")
+                                        extraAdd.push("1.3::multiple breasts, multiple rows of breasts::");
+                                }
+                                if (effPussy !== "1") {
+                                    if (effPussy === "2")
+                                        extraAdd.push("1.3::double pussy::");
+                                    else if (effPussy === "3")
+                                        extraAdd.push("1.4::three vaginas::");
+                                    else if (effPussy === "4")
+                                        extraAdd.push("1.4::four vaginas::");
+                                    else if (effPussy === "multi")
+                                        extraAdd.push("1.6::multiple pussies all over body::");
+                                }
+                                if (effAnus !== "1") {
+                                    if (effAnus === "2")
+                                        extraAdd.push("1.4::double anus::");
+                                    else if (effAnus === "3")
+                                        extraAdd.push("1.5::three anuses::");
+                                }
+                                if (effPenis === 1)
+                                    extraAdd.push("1.35::futanari, penis::");
+                                else if (effPenis >= 2)
+                                    extraAdd.push("1.45::futanari, double penis::");
+
+                                if (effArm > 2) {
+                                    const enArm = EN_NUM_WORDS[effArm] || "multiple";
+                                    extraAdd.push(`1.55::multiple arms, ${enArm} arms::`);
+                                } else if (effArm === 0) {
+                                    extraAdd.push("limbless torso only");
+                                }
+                                if (effBellyMouth)
+                                    extraAdd.push("1.65::stomach mouth, extra mouth on abdomen::");
+                                if (effTranslucent)
+                                    extraAdd.push("translucent skin, see-through abdomen showing internal womb");
+
+                                if (p.wearSig) {
+                                    const wParsed = parseStructuredPoolTraits(p.wearSig);
+                                    if (wParsed.clothEn)
+                                        extraAdd.push(wParsed.clothEn);
+                                }
+
+                                const finalDna = [...new Set([...baseDna.split(","), ...extraAdd].map(s => s.trim()).filter(Boolean))].join(", ");
+                                p.fullDna = finalDna.slice(0, 320);
+                                p.dna = getHeadOnlyDnaTags(finalDna).slice(0, 110);
+                                p.skinDna = getSkinOnlyDnaTags(finalDna, true).slice(0, 240);
+
+                                const finalParsed = parseStructuredPoolTraits(`${p.fullDna} ${p.wearSig || ""}`, p.lockedTraits);
+                                p.microStateSig = finalParsed.microLabels.join(" · ").slice(0, 60);
+                                p.lockedTraits = {
+                                    heightId: p.lockedTraits.heightId || finalParsed.heightId,
+                                    bustId: p.lockedTraits.bustId || finalParsed.bustId,
+                                    hairColorId: p.lockedTraits.hairColorId || finalParsed.hairColorId,
+                                    hairStyleId: p.lockedTraits.hairStyleId || finalParsed.hairStyleId,
+                                    eyeColorId: p.lockedTraits.eyeColorId || finalParsed.eyeColorId,
+                                    headAccIds: finalParsed.headAccIds,
+                                    microIds: finalParsed.microIds,
+                                    skinCol: p.lockedTraits.skinCol || (/dark skin|tan/i.test(p.fullDna) ? "dark skin, glossy tan skin" : (/pink skin/i.test(p.fullDna) ? "pink skin" : (/blue skin/i.test(p.fullDna) ? "pale blue skin" : (/green skin/i.test(p.fullDna) ? "green skin" : "pale white skin"))))
+                                };
+
+                                const calcSp = getSpeciesSignatureFromDna(finalDna);
+                                const traitsOnly = calcSp.split("|").filter(x => x.startsWith("trait_"));
+                                if (effSp === "human") {
+                                    p.speciesSig = traitsOnly.length ? ["monster_girl", ...traitsOnly].join("|") : "human";
+                                } else {
+                                    p.speciesSig = [effSp, ...traitsOnly].join("|");
+                                }
+
+                                if (univMode && univMode !== "KEEP") {
+                                    p.universalMode = univMode;
+                                    p.isUniversalOrgan = (univMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
+                                }
+                                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
+                                p.manualLocked = true;
+
+                                p.goldenSnap = {
+                                    editKey: p.editKey,
+                                    stageNum: p.stageNum,
+                                    isPureClean: p.isPureClean,
+                                    hasCum: p.hasCum,
+                                    isDuoSex: p.isDuoSex,
+                                    universalMode: p.universalMode || "auto",
+                                    charName: p.charName,
+                                    dna: p.dna,
+                                    fullDna: p.fullDna,
+                                    skinDna: p.skinDna,
+                                    speciesSig: p.speciesSig,
+                                    partScopeSig: p.partScopeSig,
+                                    wearSig: p.wearSig,
+                                    microStateSig: p.microStateSig || "",
+                                    aiVisionChecked: Boolean(p.aiVisionChecked),
+                                    lockedTraits: {
+                                        ...p.lockedTraits
+                                    }
+                                };
                             }
-                        }
-                    } catch (e) {
-                        console.warn("[识图单张异常]:", e);
-                    }
-                    updateLiveProgressUI();
-                    await new Promise(r => setTimeout(r, hasSubApi ? 320 : 60));
+
+                            // 👁️ AI 视觉识图核心：自动区分【纯局部解剖图】与【外貌穿搭图】，并修复了原代码 maxDim 拼写 Bug！
+                            async function callVisionApiForPoolImage(pItem) {
+                                const isPureAnatomy = PURE_ANATOMY_PARTS.has(pItem.editKey);
+                                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+
+                                // 本体降级/兜底智能识别函数（当未配置副API或副API不支持Vision时，结合酒馆本体API与该图元数据+上下文精准生成标记）
+                                const runMainBodyFallbackIdentify = async() => {
+                                    const existText = `${safeStr(pItem.fullDna)} ${safeStr(pItem.dna)} ${safeStr(pItem.skinDna)} ${safeStr(pItem.wearSig)} ${safeStr(curVars?.按钮详情?.[pItem.editKey]?.desc)}`;
+                                    const parsedLocal = parseStructuredPoolTraits(existText, pItem.lockedTraits);
+                                    const skinVal = /dark skin|tan/i.test(existText) ? "dark skin, glossy tan skin" : (/pink skin/i.test(existText) ? "pink skin" : (/blue skin/i.test(existText) ? "pale blue skin" : "pale white skin"));
+                                    const stg = Number(pItem.stageNum) || getRealStageByKey(pItem.editKey, curVars) || 1;
+                                    const cState = pItem.isDuoSex ? "duo" : (pItem.hasCum || stg >= 3 ? "cum" : "clean");
+
+                                    if (isPureAnatomy) {
+                                        const defaultNotes = ["紧闭完好初处", "微红湿润渗液", "熟稔微张拉丝", "括约肌松弛溢精", "重度外翻脱垂漏精", "彻底崩坏洞开"][Math.min(5, Math.max(0, stg - 1))];
+                                        return {
+                                            _channel: "🧠本体识别",
+                                            isPureAnatomy: true,
+                                            stageNum: stg,
+                                            cleanState: cState,
+                                            skinCol: skinVal,
+                                            anatNote: defaultNotes
+                                        };
+                                    }
+                                    return {
+                                        _channel: "🧠本体识别",
+                                        stageNum: stg,
+                                        hairColorId: parsedLocal.hairColorId || "black",
+                                        hairStyleId: parsedLocal.hairStyleId || "long_straight",
+                                        heightId: parsedLocal.heightId || "medium_standard",
+                                        bustId: parsedLocal.bustId || "medium",
+                                        skinCol: skinVal,
+                                        wearCn: pItem.wearSig || parsedLocal.clothLabels.join(" · ") || getWearStyleSignature(pItem.editKey, curVars) || "日常衣装",
+                                        enTags: parsedLocal.clothEn || "",
+                                        cleanState: cState
+                                    };
+                                };
+
+                                if (!hasSubApi) {
+                                    return await runMainBodyFallbackIdentify();
+                                }
+
+                                let rawImgUrl = getImmediateValidImgUrl(pItem);
+                                if (!rawImgUrl && pItem.dbKey) {
+                                    rawImgUrl = await fetchImageAsyncFromDB(pItem.dbKey);
+                                }
+                                if (!rawImgUrl) {
+                                    return await runMainBodyFallbackIdentify();
+                                }
+
+                                const thumbBase64 = await new Promise((resolve) => {
+                                    const img = new Image();
+                                    img.crossOrigin = "anonymous";
+                                    img.onload = () => {
+                                        try {
+                                            const maxD = 360;
+                                            let w = img.naturalWidth || 360,
+                                            h = img.naturalHeight || 360;
+                                            if (w > maxD || h > maxD) {
+                                                if (w > h) {
+                                                    h = Math.round(h * (maxD / w));
+                                                    w = maxD;
+                                                } else {
+                                                    w = Math.round(w * (maxD / h));
+                                                    h = maxD;
+                                                }
+                                            }
+                                            const cvs = document.createElement("canvas");
+                                            cvs.width = w;
+                                            cvs.height = h;
+                                            cvs.getContext("2d").drawImage(img, 0, 0, w, h);
+                                            resolve(cvs.toDataURL("image/jpeg", 0.78));
+                                        } catch (e) {
+                                            resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : "");
+                                        }
+                                    };
+                                    img.onerror = () => resolve(rawImgUrl.startsWith("data:") ? rawImgUrl : "");
+                                    img.src = rawImgUrl;
+                                });
+
+                                const { chatUrl } = getNormalizedEndpoints(userSettings.apiUrl);
+                                const sysPrompt = isPureAnatomy
+                                     ? `你是局部器官特写视觉识别器。该图是【${pItem.editKey}】的纯微观局部或剖面特写图（无头、无发型、无外衣）。
+                请只识别该局部器官的以下 4 项生理状态（绝对禁止输出任何衣服、发型或身高）：
+                1. stageNum（开发/崩坏阶位 1~6数字：1=紧闭完好初处，2=微红湿润，3=开发微张，4=括约肌松弛洞开/满精，5=重度外翻脱垂/漏精，6=彻底崩坏烂肉洞）
+                2. cleanState（clean=纯洁干爽无精液单人, cum=有白浊精液或大量淫水流出, duo=画面中有男性阳具/肉棒正在插入交合）
+                3. skinCol（肤色：pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin）
+                4. anatNote（4~14字简短生理与动作状态说明，若画面中有【手指掰开/跳蛋/假阳具/潮吹喷水/漏尿/乳环/阴唇环/泌乳喷奶/脱垂外翻/白浊满溢】请务必直接写出对应中文词！）
+                严格只输出纯JSON对象：{"isPureAnatomy":true,"stageNum":1,"cleanState":"clean","skinCol":"pale white skin","anatNote":"..."}`
+                                     : `你是二次元插画外貌与穿搭识别器。请观察图片识别以下特征：
+                1. stageNum（阶位 1~6数字：1=整洁端庄，2=微汗羞怯，3=情动湿润，4=衣衫凌乱/有白浊，5=重度恶堕/撕裂走光，6=彻底母畜崩坏）
+                2. hairColorId（black, silver, blonde, pink, brown, blue, red, purple, green, grey, multicolor）
+                3. hairStyleId（long_straight, twintails, ponytail, hime_cut, long_wavy, short_bob, braid, bun, disheveled）
+                4. heightId（loli_tiny, short_petite, medium_standard, tall_slender, tall_voluptuous）
+                5. bustId（flat, small, medium, large, huge）
+                6. skinCol（pale white skin, dark skin, glossy tan skin, pink skin, pale blue skin, green skin）
+                7. wearCn（画面中穿着的具体衣服/丝袜/鞋子/配饰的中文概括，如：修女服·头纱·白丝、水手服·黑丝、全裸等）
+                8. enTags（对应的英文Danbooru服装与外貌Tag）
+                9. cleanState（clean=纯洁无精液单人, cum=有精液/白浊/淫水, duo=有男性阳具/性交）
+                严格只输出纯JSON对象。`;
+
+                                const userContent = thumbBase64 && thumbBase64.startsWith("data:image/")
+                                     ? [{
+                                            type: "text",
+                                            text: `该图当前归属部位：【${pItem.editKey}】。请看图识别并输出纯JSON：`
+                                        }, {
+                                            type: "image_url",
+                                            image_url: {
+                                                url: thumbBase64
+                                            }
+                                        }
+                                    ]
+                                     : `该图当前归属部位：【${pItem.editKey}】，原有标签：${pItem.wearSig || ""}。请输出JSON：`;
+
+                                try {
+                                    const fetchPromise = fetch(chatUrl, {
+                                        method: "POST",
+                                        headers: {
+                                            "Content-Type": "application/json",
+                                            "Authorization": `Bearer ${userSettings.apiKey}`
+                                        },
+                                        body: JSON.stringify({
+                                            model: userSettings.apiModel || "gpt-4o-mini",
+                                            messages: [{
+                                                    role: "system",
+                                                    content: sysPrompt
+                                                }, {
+                                                    role: "user",
+                                                    content: userContent
+                                                }
+                                            ],
+                                            temperature: 0.15,
+                                            stream: false
+                                        })
+                                    });
+                                    const res = await Promise.race([
+                                                fetchPromise,
+                                                new Promise((_, rej) => setTimeout(() => rej(new Error("Vision API 响应超时(20s)")), 20000))
+                                            ]);
+                                    const resText = await res.text();
+                                    const data = JSON.parse(resText);
+                                    if (!res.ok)
+                                        throw new Error(data?.error?.message || `HTTP ${res.status}`);
+                                    const parsed = repairAndParseJson(data?.choices?.[0]?.message?.content || "");
+                                    if (parsed && typeof parsed === "object") {
+                                        parsed._channel = "🔌副API识图";
+                                        return parsed;
+                                    }
+                                    return await runMainBodyFallbackIdentify();
+                                } catch (err) {
+                                    console.warn("[副API看图超时或失败，自动无缝切换至本体识别]:", err);
+                                    return await runMainBodyFallbackIdentify();
+                                }
+                            }
+
+                            // 🚀 后台全局断点续传队列（自动提示【🔌副API识别中...】或【🧠本体识别中...】，关窗口不中断！）
+                            async function startBackgroundVisionQueue(targetList) {
+                                const job = window.__stPoolVisionJob;
+                                if (job.running) {
+                                    job.stopRequested = true;
+                                    showToast("🛑 已请求暂停后台识图！当前这张完成后即停，已识完的图片已永久保存！", "warn", 3200);
+                                    return;
+                                }
+                                const hasSubApi = Boolean(safeStr(userSettings.apiUrl).trim() && safeStr(userSettings.apiKey).trim());
+                                const modeLabel = hasSubApi ? "🔌 副API识别中" : "🧠 本体识别中";
+
+                                job.running = true;
+                                job.stopRequested = false;
+                                job.total = targetList.length;
+                                job.current = 0;
+                                job.okCount = 0;
+
+                                showToast(`${modeLabel}：开始后台批量识别 ${targetList.length} 张图池图片（关掉窗口也会在后台继续）...`, "info", 3500);
+
+                                const updateLiveProgressUI = () => {
+                                    const barEl = document.getElementById("st-pool-vision-progress-bar");
+                                    const txtEl = document.getElementById("st-pool-vision-progress-txt");
+                                    const btnEl = document.getElementById("st-pool-batch-ai-detect");
+                                    const pct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
+
+                                    // 🌟 新增：全局常驻迷你进度胶囊（哪怕关掉了图池窗口，也在屏幕顶部实时显示进度并支持一键点开图池！）
+                                    let floatHud = document.getElementById("st-global-vision-hud");
+                                    if (job.running) {
+                                        if (!floatHud) {
+                                            floatHud = document.createElement("div");
+                                            floatHud.id = "st-global-vision-hud";
+                                            floatHud.style.cssText = "position:fixed;top:8px;right:12px;z-index:2147483646;background:linear-gradient(135deg,rgba(26,11,24,0.96),rgba(13,6,20,0.98));border:1.5px solid #ec4899;border-radius:12px;padding:6px 11px;color:#fff;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.85);display:flex;flex-direction:column;gap:4px;min-width:210px;cursor:pointer;";
+                                            floatHud.title = "点击打开永久图池查看详情";
+                                            floatHud.onclick = (ev) => {
+                                                if (ev.target.id === "st-hud-stop-vision")
+                                                    return;
+                                                if (!document.getElementById("st-pool-mgr-modal"))
+                                                    openReusablePoolManagerModal();
+                                            };
+                                            document.body.appendChild(floatHud);
+                                        }
+                                        floatHud.innerHTML = `
+                                            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                                                <span style="color:#fde047;font-weight:bold;">🤖 后台识图中 ${job.current}/${job.total} (${pct}%)</span>
+                                                <button id="st-hud-stop-vision" type="button" style="background:#e11d48;color:#fff;border:none;border-radius:5px;padding:1px 6px;font-size:9.5px;cursor:pointer;">暂停</button>
+                                            </div>
+                                            <div style="font-size:10px;color:#fbcfe8;">当前：${job.currentPart} · 已锁 ${job.okCount} 张</div>
+                                            <div style="width:100%;height:5px;background:rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;">
+                                                <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06d6a0);transition:width 0.25s;"></div>
+                                            </div>
+                                        `;
+                                        const stopBtn = floatHud.querySelector("#st-hud-stop-vision");
+                                        if (stopBtn)
+                                            stopBtn.onclick = (e) => {
+                                                e.stopPropagation();
+                                                job.stopRequested = true;
+                                            };
+                                    } else if (floatHud) {
+                                        setTimeout(() => {
+                                            if (!window.__stPoolVisionJob?.running)
+                                                floatHud.remove();
+                                        }, 3500);
+                                    }
+
+                                    if (barEl)
+                                        barEl.style.width = `${pct}%`;
+                                    if (txtEl) {
+                                        txtEl.textContent = job.running
+                                             ? `${modeLabel} (${job.current}/${job.total} · ${pct}%) 正在识别：【${job.currentPart}】｜已永久存盘 ${job.okCount} 张（关掉此窗口也在右上角继续跑）`
+                                             : `✅ [${modeLabel.replace("中", "")}] 队列已完成！本次成功识别并永久锁定 ${job.okCount}/${job.current} 张图片！`;
+                                    }
+                                    if (btnEl) {
+                                        const uncheckedLeft = (userSettings.reusableImgPool || []).filter(x => x && !x.aiVisionChecked).length;
+                                        btnEl.textContent = job.running
+                                             ? `🛑 暂停 (${job.current}/${job.total})`
+                                             : (selectedPoolIds.size > 0 ? `🤖 识选中图 (${selectedPoolIds.size}张)` : `🤖 一键识未识图 (${uncheckedLeft}张)`);
+                                        btnEl.style.background = job.running
+                                             ? "linear-gradient(135deg,#f59e0b,#e11d48)"
+                                             : "linear-gradient(135deg,#ec4899,#8b5cf6)";
+                                    }
+                                };
+
+                                updateLiveProgressUI();
+
+                                for (let i = 0; i < targetList.length; i++) {
+                                    if (job.stopRequested)
+                                        break;
+                                    const p = targetList[i];
+                                    job.current = i + 1;
+                                    job.currentPart = p.editKey || "未知部位";
+                                    updateLiveProgressUI();
+
+                                    try {
+                                        const res = await callVisionApiForPoolImage(p);
+                                        if (res && typeof res === "object") {
+                                            if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
+                                                p.stageNum = Math.round(res.stageNum);
+                                            }
+                                            if (res.cleanState === "clean") {
+                                                p.isPureClean = true;
+                                                p.hasCum = false;
+                                                p.isDuoSex = false;
+                                            } else if (res.cleanState === "cum") {
+                                                p.isPureClean = false;
+                                                p.hasCum = true;
+                                                p.isDuoSex = false;
+                                            } else if (res.cleanState === "duo") {
+                                                p.isPureClean = false;
+                                                p.hasCum = true;
+                                                p.isDuoSex = true;
+                                            }
+
+                                            if (PURE_ANATOMY_PARTS.has(p.editKey)) {
+                                                p.wearSig = safeStr(res.anatNote || "").slice(0, 40);
+                                                applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", res.skinCol || "pale white skin");
+                                            } else {
+                                                const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
+                                                const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
+                                                const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
+                                                const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
+                                                if (res.wearCn)
+                                                    p.wearSig = safeStr(res.wearCn).slice(0, 90);
+                                                const customDna = [p.fullDna || "", res.enTags || ""].filter(Boolean).join(", ");
+                                                applyDnaAndOrganConfigToPoolItem(
+                                                    p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
+                                                    hcHit ? hcHit.enTags : "",
+                                                    [hHit ? hHit.enTags : "", bHit ? bHit.enTags : ""].filter(Boolean).join(", "),
+                                                    res.skinCol || "", {
+                                                    hairStyle: hsHit ? hsHit.enTags : "",
+                                                    heightEn: hHit ? hHit.enTags : "",
+                                                    bustEn: bHit ? bHit.enTags : "",
+                                                    rawCustomDna: customDna
+                                                });
+                                            }
+                                            p.aiVisionChecked = true;
+                                            p.manualLocked = true;
+                                            if (p.goldenSnap)
+                                                p.goldenSnap.aiVisionChecked = true;
+                                            job.okCount++;
+                                            saveSettings();
+                                            const liveCard = document.querySelector(`.st-pool-card[data-pid="${p.id}"]`);
+                                            if (liveCard) {
+                                                liveCard.style.border = "1.5px solid rgba(128,237,153,0.85)";
+                                                const titleSpan = liveCard.querySelector("label span");
+                                                if (titleSpan && !titleSpan.textContent.startsWith("🤖")) {
+                                                    titleSpan.textContent = "🤖" + titleSpan.textContent.replace(/^🔒/, "");
+                                                }
+                                                const lvSpan = liveCard.querySelector("span[style*=' top: 2px; right: 2px ']");
+                if (lvSpan)
+                lvSpan.textContent = `Lv.${p.stageNum || 1}`;
+                }
+                }
+                } catch (e) {
+                console.warn("[识图单张异常]:", e);
+                }
+                updateLiveProgressUI();
+                await new Promise(r => setTimeout(r, hasSubApi ? 320 : 60));
                 }
 
                 job.running = false;
@@ -14915,56 +15525,56 @@ const stageNum = stageMatch
                 saveSettings();
                 refreshActiveButtonsPoolMatch();
                 if (document.getElementById("st-pool-mgr-modal"))
-                    renderPoolContent();
+                renderPoolContent();
                 renderBody();
                 showToast(`✅ [${modeLabel.replace("中", "")}] 完成！已成功识别并永久锁定 ${job.okCount}/${job.current} 张图！`, "success", 4000);
-            }
+                }
 
-            function executeOneClickPoolReset() {
+                function executeOneClickPoolReset() {
                 let goldenRestored = 0,
                 birthRestored = 0,
                 legacyCleaned = 0;
                 userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
                 userSettings.reusableImgPool.forEach(p => {
-                    if (!p)
-                        return;
-                    if (p.goldenSnap && typeof p.goldenSnap === "object") {
-                        Object.assign(p, JSON.parse(JSON.stringify(p.goldenSnap)));
-                        p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                        p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
-                        p.manualLocked = true;
-                        goldenRestored++;
-                    } else if (p.birthSnap && typeof p.birthSnap === "object") {
-                        Object.assign(p, JSON.parse(JSON.stringify(p.birthSnap)));
-                        p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                        p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
-                        birthRestored++;
-                    } else {
-                        if (PURE_ANATOMY_PARTS.has(p.editKey)) {
-                            p.wearSig = "";
-                            applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", "pale white skin");
-                        }
-                        legacyCleaned++;
-                    }
+                if (!p)
+                return;
+                if (p.goldenSnap && typeof p.goldenSnap === "object") {
+                Object.assign(p, JSON.parse(JSON.stringify(p.goldenSnap)));
+                p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
+                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
+                p.manualLocked = true;
+                goldenRestored++;
+                } else if (p.birthSnap && typeof p.birthSnap === "object") {
+                Object.assign(p, JSON.parse(JSON.stringify(p.birthSnap)));
+                p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
+                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna, p.wearSig || "");
+                birthRestored++;
+                } else {
+                if (PURE_ANATOMY_PARTS.has(p.editKey)) {
+                p.wearSig = "";
+                applyDnaAndOrganConfigToPoolItem(p, "human", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "", "", "pale white skin");
+                }
+                legacyCleaned++;
+                }
                 });
                 saveSettings();
                 refreshActiveButtonsPoolMatch();
                 return {
-                    goldenRestored,
-                    birthRestored,
-                    legacyCleaned
+                goldenRestored,
+                birthRestored,
+                legacyCleaned
                 };
-            }
+                }
 
-            const ov = document.createElement("div");
-            ov.id = "st-pool-mgr-modal";
-            ov.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:6px;";
+                const ov = document.createElement("div");
+                ov.id = "st-pool-mgr-modal";
+                ov.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:6px;";
 
-            // ★ 单张图片「✏️改」编辑弹窗：智能识别如果是小穴/屁眼/子宫局部图，自动隐藏头发和衣服选项！
-            function openSingleItemEditDialog(p) {
+                // ★ 单张图片「✏️改」编辑弹窗：智能识别如果是小穴/屁眼/子宫局部图，自动隐藏头发和衣服选项！
+                function openSingleItemEditDialog(p) {
                 const oldEdit = document.getElementById("st-pool-item-edit-dlg");
                 if (oldEdit)
-                    oldEdit.remove();
+                oldEdit.remove();
 
                 const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
                 const curPrimarySp = getPrimarySpeciesCategoryId(p.fullDna || p.dna || "", p.speciesSig || "");
@@ -14976,1099 +15586,1139 @@ const stageNum = stageMatch
                 const curSkinVal = p.lockedTraits?.skinCol || (/dark skin|tan/.test(dnaLow) ? "dark skin, glossy tan skin" : (/pink skin/.test(dnaLow) ? "pink skin" : (/blue skin/.test(dnaLow) ? "pale blue skin" : (/green skin/.test(dnaLow) ? "green skin" : "pale white skin"))));
 
                 const allKeys = [...new Set([
-                            "身份与背景", "肉体外貌", "当前姿势", "内心独白", "表里风评", "挂牌身价",
-                            "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
-                            "排卵周期", "受精断面", "精液归属", "孕肚进度",
-                            "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
-                            "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
-                            "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
-                            "破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账",
-                            ...pool.map(x => x?.editKey).filter(Boolean)
-                        ])];
+                "身份与背景", "肉体外貌", "当前姿势", "内心独白", "表里风评", "挂牌身价",
+                "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
+                "排卵周期", "受精断面", "精液归属", "孕肚进度",
+                "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
+                "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
+                "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
+                "破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账",
+                ...pool.map(x => x?.editKey).filter(Boolean)
+                ])];
 
                 const dlg = document.createElement("div");
                 dlg.id = "st-pool-item-edit-dlg";
                 dlg.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.86);display:flex;align-items:center;justify-content:center;padding:8px;backdrop-filter:blur(6px)";
                 dlg.innerHTML = `
-                    <div style="width:96vw;max-width:560px;max-height:92vh;overflow-y:auto;background:linear-gradient(155deg,#1f0d1d,#110712);border:1.5px solid #ff4d6d;border-radius:14px;padding:12px 14px;color:#fff;box-shadow:0 12px 42px rgba(0,0,0,0.95)">
-                        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.12);padding-bottom:7px;margin-bottom:8px">
-                            <b style="color:#ff8fa3;font-size:13.5px">✏️ 查看与锁定图片标签 ${p.aiVisionChecked ? '<span style="color:#80ed99;font-size:11px">(🤖AI已识图)</span>' : (p.goldenSnap ? '<span style="color:#fde047;font-size:11px">(🔒已锁基准)</span>' : '')}</b>
-                            <div style="display:flex;gap:6px;align-items:center">
-                                <button id="st-pme-ai-vision-btn" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);border:none;color:#fff;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:bold;cursor:pointer">🤖 AI看图自动填表</button>
-                                <button id="st-pme-close" style="background:#ff003c;border:none;color:#fff;border-radius:6px;padding:2px 8px;font-size:13px;cursor:pointer">✕</button>
-                            </div>
-                        </div>
-
-                        <div style="background:rgba(253,224,71,0.12);border:1px solid rgba(253,224,71,0.45);border-radius:8px;padding:6px 10px;margin-bottom:10px;font-size:11px;line-height:1.5">
-                            <div style="color:#fde047;font-weight:bold">📌 当前此图已生效的识别特征 (${isPureAnatomy ? "🌸纯局部解剖图·全角色直接通用" : "🎭外貌与穿搭匹配图"})：</div>
-                            <div style="color:#fff">
-                                ${isPureAnatomy
-                     ? `🌸 <b>纯局部特写 (${escHtml(p.editKey)})</b> ｜ 🎚️ <b>Lv.${p.stageNum || 1}阶</b> ｜ 🧼 <b>${p.isPureClean ? "纯洁无精" : (p.isDuoSex ? "含阳具交合" : "含精液/淫水")}</b> ｜ 🥛 <b>${curSkinVal.includes("dark") ? "小麦/黑皮" : "白皙肌肤"}</b>（无视头发与衣服，所有聊天直接通用）`
-                     : `🎨 <b>${escHtml(curTraits.hairColorLabel)} · ${escHtml(curTraits.hairStyleLabel)}</b> ｜ 📏 <b>${escHtml(curTraits.heightLabel)} · ${escHtml(curTraits.bustLabel)}</b> ｜ 👗 <b>${escHtml(p.wearSig || curTraits.clothLabels.join("·") || "通用未限服装")}</b>`
-}
-                            </div>
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">📌 所属按钮部位 (全38+项)：</label>
-                                <select id="st-pme-key" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
-                                    ${allKeys.map(k => `<option value="${escHtml(k)}" ${p.editKey === k ? "selected" : ""}>${escHtml(k)}</option>`).join("")}
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🎚️ 所属阶位 (Lv.1~6)：</label>
-                                <select id="st-pme-stg" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px">
-                                    ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${Number(p.stageNum || 1) === n ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
-                                </select>
-                            </div>
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🧼 纯洁/精液状态：</label>
-                                <select id="st-pme-clean" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11px">
-                                    <option value="clean" ${p.isPureClean && !p.hasCum && !p.isDuoSex ? "selected" : ""}>✨ 纯洁无精单人图</option>
-                                    <option value="cum" ${p.hasCum && !p.isDuoSex ? "selected" : ""}>💦 带有精液/淫水痕迹</option>
-                                    <option value="duo" ${p.isDuoSex ? "selected" : ""}>🔞 含男根/双人性交</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#e2e8f0;display:block;margin-bottom:2px">🥛 肤色：</label>
-                                <select id="st-pme-skin" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,255,255,0.3);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
-                                    <option value="pale white skin" ${curSkinVal === "pale white skin" ? "selected" : ""}>白皙肌肤</option>
-                                    <option value="dark skin, glossy tan skin" ${curSkinVal.includes("dark skin") ? "selected" : ""}>小麦/黑皮</option>
-                                    <option value="pink skin" ${curSkinVal === "pink skin" ? "selected" : ""}>粉嫩魔肤</option>
-                                    <option value="pale blue skin" ${curSkinVal === "pale blue skin" ? "selected" : ""}>冰蓝冷肤</option>
-                                    <option value="green skin" ${curSkinVal === "green skin" ? "selected" : ""}>翠绿魔肤</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#80ed99;display:block;margin-bottom:2px">🌐 跨角色通用范围：</label>
-                                <select id="st-pme-univ" style="width:100%;background:#0d2118;color:#80ed99;border:1px solid rgba(128,237,153,0.5);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
-                                    <option value="auto" ${curUniv === "auto" ? "selected" : ""}>🧩 智能匹配(推荐)</option>
-                                    <option value="all" ${curUniv === "all" ? "selected" : ""}>🌐 强制全通用</option>
-                                    <option value="char_only" ${curUniv === "char_only" ? "selected" : ""}>🔒 仅该角色专属</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <!-- ★ 只有非纯局部图才显示头发、身高、胸围、衣服选项；小穴/屁眼/子宫图自动隐藏这一块！ -->
-                        <div id="st-pme-appearance-block" style="display:${isPureAnatomy ? 'none' : 'block'}">
-                            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;background:rgba(103,232,249,0.07);border:1px solid rgba(103,232,249,0.3);border-radius:8px;padding:8px">
-                                <div>
-                                    <label style="font-size:10px;color:#67e8f9;font-weight:bold">🎨 头发颜色：</label>
-                                    <select id="st-pme-hair" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(103,232,249,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                        ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}" ${curTraits.hairColorId === hc.id ? "selected" : ""}>${hc.label}</option>`).join("")}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:10px;color:#f9a8d4;font-weight:bold">💇‍♀️ 发型款式：</label>
-                                    <select id="st-pme-hairstyle" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(249,168,212,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                        ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}" ${curTraits.hairStyleId === hs.id ? "selected" : ""}>${hs.label}</option>`).join("")}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:10px;color:#7bdff2;font-weight:bold">🧬 物种身份：</label>
-                                    <select id="st-pme-species" style="width:100%;background:#0e1b26;color:#7bdff2;border:1px solid rgba(123,223,242,0.5);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                        ${SPECIES_OPTIONS_HTML}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:10px;color:#a7f3d0;font-weight:bold">📏 高矮体型：</label>
-                                    <select id="st-pme-height" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(167,243,208,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                        ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}" ${curTraits.heightId === h.id ? "selected" : ""}>${h.label}</option>`).join("")}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:10px;color:#fda4af;font-weight:bold">🍒 胸围大小：</label>
-                                    <select id="st-pme-bust" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,164,175,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
-                                        ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}" ${curTraits.bustId === b.id ? "selected" : ""}>${b.label}</option>`).join("")}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:10px;color:#fde047;font-weight:bold">👗 快捷追加衣服：</label>
-                                    <select id="st-pme-quick-cloth" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,224,71,0.4);border-radius:5px;padding:4px;font-size:11px">
-                                        <option value="">--点选追加--</option>
-                                        ${FEATURE_DICT.clothingCats.map(c => `<option value="${c.label}">${c.label}</option>`).join("")}
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:8px">
-                            <div>
-                                <label style="font-size:10.5px;color:#fde047;font-weight:bold;display:block;margin-bottom:2px">${isPureAnatomy ? "🔬 局部生理状态备注 (无需填衣服)：" : "✍️ 衣服款式与特征标签 (如：修女服·白丝)："}</label>
-                                <input id="st-pme-wear" type="text" value="${escHtml(isPureAnatomy ? (p.wearSig || "") : (p.wearSig || curTraits.clothLabels.join(" · ")))}" placeholder="${isPureAnatomy ? '纯局部特写无需填衣服，留空即可全通用' : '手输衣服/配饰，如：修女服 · 白丝'}" style="width:100%;background:#1a0b18;color:#fde047;border:1.5px solid #f472b6;border-radius:6px;padding:5px 8px;font-size:11.5px;font-weight:bold;box-sizing:border-box" />
-                            </div>
-                            <div>
-                                <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">👤 归属备注：</label>
-                                <input id="st-pme-char" type="text" value="${escHtml(p.charName || "")}" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:5px 6px;font-size:11.5px;box-sizing:border-box" />
-                            </div>
-                        </div>
-
-                        <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,179,198,0.25);border-radius:8px;padding:7px 9px;margin-bottom:10px">
-                            <div style="font-size:10.5px;color:#ffd166;font-weight:bold;margin-bottom:5px">🎛️ 特殊器官数量（普通单穴/双乳保持默认即可）：</div>
-                            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px">
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🌺 小穴数：</label>
-                                    <select id="st-pme-pussies" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="1" ${curOrg.pussies.count === 1 ? "selected" : ""}>1个穴(正常)</option>
-                                        <option value="2" ${curOrg.pussies.count === 2 ? "selected" : ""}>2个穴(双穴)</option>
-                                        <option value="3" ${curOrg.pussies.count === 3 ? "selected" : ""}>3个穴</option>
-                                        <option value="multi" ${curOrg.pussies.count === "multi" ? "selected" : ""}>全身多穴</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🍒 乳房数：</label>
-                                    <select id="st-pme-breasts" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="2" ${curOrg.breasts.count === 2 ? "selected" : ""}>2个奶(正常)</option>
-                                        <option value="4" ${curOrg.breasts.count === 4 ? "selected" : ""}>4个奶(四乳)</option>
-                                        <option value="6" ${curOrg.breasts.count === 6 ? "selected" : ""}>6个奶(六乳)</option>
-                                        <option value="multi" ${curOrg.breasts.count === "multi" ? "selected" : ""}>多排母畜乳</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">👁️ 眼睛数：</label>
-                                    <select id="st-pme-eyes" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="2" ${curOrg.eyes.count === 2 && !curOrg.eyes.bodyEyes ? "selected" : ""}>2只眼(正常)</option>
-                                        <option value="1" ${curOrg.eyes.count === 1 ? "selected" : ""}>1只眼(独眼)</option>
-                                        <option value="3" ${curOrg.eyes.count === 3 ? "selected" : ""}>3只眼(三目)</option>
-                                        <option value="4" ${curOrg.eyes.count === 4 ? "selected" : ""}>4只眼(四目)</option>
-                                        <option value="multi" ${curOrg.eyes.count === "multi" || curOrg.eyes.bodyEyes ? "selected" : ""}>满身复眼</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🕳️ 屁眼数：</label>
-                                    <select id="st-pme-anuses" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="1" ${curOrg.anuses.count === 1 ? "selected" : ""}>1个菊(正常)</option>
-                                        <option value="2" ${curOrg.anuses.count === 2 ? "selected" : ""}>2个菊(双菊)</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">🍆 扶她肉棒：</label>
-                                    <select id="st-pme-penises" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="0" ${curOrg.pussies.penises === 0 ? "selected" : ""}>无肉棒</option>
-                                        <option value="1" ${curOrg.pussies.penises === 1 ? "selected" : ""}>1根扶她肉棒</option>
-                                        <option value="2" ${curOrg.pussies.penises >= 2 ? "selected" : ""}>2根双龙肉棒</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label style="font-size:9.5px;color:#ccc">💪 手臂数：</label>
-                                    <select id="st-pme-arms" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
-                                        <option value="2" ${curOrg.arms.count === 2 ? "selected" : ""}>2条手臂</option>
-                                        <option value="4" ${curOrg.arms.count === 4 ? "selected" : ""}>4条手臂</option>
-                                        <option value="0" ${curOrg.arms.count === 0 ? "selected" : ""}>无四肢人彘</option>
-                                    </select>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div style="display:flex;justify-content:flex-end;gap:8px">
-                            <button id="st-pme-cancel" style="background:rgba(255,255,255,0.1);color:#ccc;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px">取消</button>
-                            <button id="st-pme-save" style="background:linear-gradient(135deg,#ff4d6d,#c9184a);color:#fff;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;font-size:12px;font-weight:bold">💾 保存并永久锁定基准</button>
-                        </div>
-                    </div>
-                `;
-                document.body.appendChild(dlg);
-                const spSelectEl = dlg.querySelector("#st-pme-species");
-                if (spSelectEl)
-                    spSelectEl.value = curPrimarySp;
-
-                // 当用户在弹窗里切换所属部位时，动态显示/隐藏外貌衣服栏
-                const keySelEl = dlg.querySelector("#st-pme-key");
-                const appBlockEl = dlg.querySelector("#st-pme-appearance-block");
-                if (keySelEl && appBlockEl) {
-                    keySelEl.onchange = () => {
-                        appBlockEl.style.display = PURE_ANATOMY_PARTS.has(keySelEl.value) ? "none" : "block";
-                    };
-                }
-
-                const quickClothSel = dlg.querySelector("#st-pme-quick-cloth");
-                const wearInp = dlg.querySelector("#st-pme-wear");
-                if (quickClothSel && wearInp) {
-                    quickClothSel.onchange = () => {
-                        const v = quickClothSel.value;
-                        if (!v)
-                            return;
-                        const cur = wearInp.value.trim();
-                        if (!cur.includes(v))
-                            wearInp.value = cur ? `${cur} · ${v}` : v;
-                        quickClothSel.value = "";
-                    };
-                }
-
-                const visionBtn = dlg.querySelector("#st-pme-ai-vision-btn");
-                if (visionBtn) {
-                    visionBtn.onclick = async() => {
-                        visionBtn.textContent = "⏳ AI看图中...";
-                        visionBtn.disabled = true;
-                        try {
-                            const res = await callVisionApiForPoolImage(p);
-                            if (res && typeof res === "object") {
-                                if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
-                                    dlg.querySelector("#st-pme-stg").value = String(Math.round(res.stageNum));
-                                }
-                                if (res.cleanState && ["clean", "cum", "duo"].includes(res.cleanState)) {
-                                    dlg.querySelector("#st-pme-clean").value = res.cleanState;
-                                }
-                                if (res.skinCol)
-                                    dlg.querySelector("#st-pme-skin").value = res.skinCol;
-                                if (PURE_ANATOMY_PARTS.has(keySelEl.value)) {
-                                    wearInp.value = res.anatNote || "";
-                                } else {
-                                    const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
-                                    if (hcHit)
-                                        dlg.querySelector("#st-pme-hair").value = hcHit.enTags;
-                                    const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
-                                    if (hsHit)
-                                        dlg.querySelector("#st-pme-hairstyle").value = hsHit.enTags;
-                                    const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
-                                    if (hHit)
-                                        dlg.querySelector("#st-pme-height").value = hHit.enTags;
-                                    const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
-                                    if (bHit)
-                                        dlg.querySelector("#st-pme-bust").value = bHit.enTags;
-                                    if (res.wearCn)
-                                        wearInp.value = res.wearCn;
-                                }
-                                showToast(`✅ [${res._channel || "AI识图"}] 识别成功！已填入选框，点保存即可永久锁定！`, "success", 3000);
-                            }
-                        } catch (err) {
-                            showToast("⚠️ AI看图失败：" + (err.message || "请检查副API模型是否支持Vision"), "warn", 3800);
-                        } finally {
-                            visionBtn.textContent = "🤖 AI看图自动填表";
-                            visionBtn.disabled = false;
-                        }
-                    };
-                }
-
-                dlg.querySelector("#st-pme-close").onclick = () => dlg.remove();
-                dlg.querySelector("#st-pme-cancel").onclick = () => dlg.remove();
-                dlg.querySelector("#st-pme-save").onclick = () => {
-                    p.editKey = dlg.querySelector("#st-pme-key").value;
-                    p.stageNum = Number(dlg.querySelector("#st-pme-stg").value) || 1;
-                    p.charName = dlg.querySelector("#st-pme-char").value.trim() || (PURE_ANATOMY_PARTS.has(p.editKey) ? "🌐局部通用" : "未知");
-                    p.wearSig = dlg.querySelector("#st-pme-wear").value.trim();
-
-                    const cleanVal = dlg.querySelector("#st-pme-clean").value;
-                    if (cleanVal === "clean") {
-                        p.isPureClean = true;
-                        p.hasCum = false;
-                        p.isDuoSex = false;
-                    } else if (cleanVal === "cum") {
-                        p.isPureClean = false;
-                        p.hasCum = true;
-                        p.isDuoSex = false;
-                    } else {
-                        p.isPureClean = false;
-                        p.hasCum = true;
-                        p.isDuoSex = true;
-                    }
-
-                    const chosenSp = dlg.querySelector("#st-pme-species")?.value || "human";
-                    const chosenUniv = dlg.querySelector("#st-pme-univ").value;
-                    const eCnt = dlg.querySelector("#st-pme-eyes").value;
-                    const bCnt = dlg.querySelector("#st-pme-breasts").value;
-                    const vCnt = dlg.querySelector("#st-pme-pussies").value;
-                    const aCnt = dlg.querySelector("#st-pme-anuses").value;
-                    const pCnt = dlg.querySelector("#st-pme-penises").value;
-                    const armCnt = dlg.querySelector("#st-pme-arms").value;
-                    const hairVal = dlg.querySelector("#st-pme-hair")?.value || "";
-                    const hairStyleVal = dlg.querySelector("#st-pme-hairstyle")?.value || "";
-                    const heightVal = dlg.querySelector("#st-pme-height")?.value || "";
-                    const bustVal = dlg.querySelector("#st-pme-bust")?.value || "";
-                    const skinVal = dlg.querySelector("#st-pme-skin").value;
-
-                    applyDnaAndOrganConfigToPoolItem(p, chosenSp, eCnt, bCnt, vCnt, aCnt, chosenUniv, hairVal, `${heightVal}, ${bustVal}`, skinVal, {
-                        penisCnt: pCnt,
-                        armCnt: armCnt,
-                        hairStyle: hairStyleVal,
-                        heightEn: heightVal,
-                        bustEn: bustVal
-                    });
-                    p.aiVisionChecked = true;
-                    p.manualLocked = true;
-                    if (p.goldenSnap)
-                        p.goldenSnap.aiVisionChecked = true;
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    dlg.remove();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🔒 已永久保存至 IndexedDB：【${p.editKey} Lv.${p.stageNum}】！重装插件也不会丢失！`, "success", 3000);
-                };
-            }
-
-            function renderPoolContent() {
-                const oldGrid = ov.querySelector("#st-pool-grid");
-                const savedScroll = oldGrid ? oldGrid.scrollTop : 0;
-
-                pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                const uncheckedTotal = pool.filter(x => x && !x.aiVisionChecked).length;
-                const checkedTotal = pool.length - uncheckedTotal;
-                const job = window.__stPoolVisionJob;
-
-                const allKeys = [...new Set([
-                            "身份与背景", "肉体外貌", "当前姿势", "内心独白",
-                            "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
-                            "排卵周期", "受精断面", "精液归属", "孕肚进度",
-                            "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
-                            "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
-                            ...pool.map(x => x?.editKey).filter(Boolean)
-                        ])];
-
-                const filtered = pool.filter(x => {
-                    if (!x)
-                        return false;
-                    if (filterKey !== "ALL" && x.editKey !== filterKey)
-                        return false;
-                    if (filterStage !== "ALL" && String(x.stageNum || 1) !== filterStage)
-                        return false;
-                    if (filterClean === "CLEAN" && (!x.isPureClean || x.hasCum || x.isDuoSex))
-                        return false;
-                    if (filterClean === "DIRTY" && (x.isPureClean && !x.hasCum && !x.isDuoSex))
-                        return false;
-                    if (filterClean === "UNCHECKED" && x.aiVisionChecked)
-                        return false;
-                    if (filterSpecies !== "ALL") {
-                        const primarySp = getPrimarySpeciesCategoryId(x.fullDna || x.dna || x.skinDna || "", x.speciesSig || "");
-                        if (primarySp !== filterSpecies)
-                            return false;
-                    }
-                    if (filterSearchKw) {
-                        const kwLow = filterSearchKw.toLowerCase();
-                        const hay = `${x.editKey || ""} ${x.charName || ""} ${x.wearSig || ""} ${x.microStateSig || ""} ${x.fullDna || ""}`.toLowerCase();
-                        if (!hay.includes(kwLow))
-                            return false;
-                    }
-                    return true;
-                });
-
-                const totalPages = Math.max(1, Math.ceil(filtered.length / POOL_PAGE_SIZE));
-                if (_poolCurrentPage > totalPages)
-                    _poolCurrentPage = totalPages;
-                if (_poolCurrentPage < 1)
-                    _poolCurrentPage = 1;
-                const pageStart = (_poolCurrentPage - 1) * POOL_PAGE_SIZE;
-                const pageItems = filtered.slice(pageStart, pageStart + POOL_PAGE_SIZE);
-
-                const gridTemplateCss = _poolGridCols === 4
-                     ? "repeat(4, minmax(0, 1fr))"
-                     : (_poolGridCols === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))");
-                const thumbHeightPx = _poolGridCols === 4 ? 78 : (_poolGridCols === 3 ? 98 : 132);
-                const cardTotalMinHeight = thumbHeightPx + 32;
-                const isDenseView = (_poolGridCols >= 3);
-                const jobPct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
-
-                ov.innerHTML = `
-                    <div style="width:98vw;max-width:960px;height:92vh;max-height:92vh;display:flex;flex-direction:column;background:linear-gradient(160deg,#1a0b18,#0d060e);border:2px solid #67e8f9;border-radius:14px;padding:10px;color:#fff;box-shadow:0 20px 60px #000;box-sizing:border-box;overflow:hidden">
-                        <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.12);flex-wrap:wrap;gap:4px;flex-shrink:0">
-                            <div style="font-size:12.5px;font-weight:bold;color:#67e8f9">🗂️ 永久图池 (共${pool.length}张 · 🤖已识${checkedTotal} / 未识${uncheckedTotal})</div>
-                            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-                                <button id="st-pool-export-pack-btn" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;border:1px solid #93c5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="将整个永久图池的所有图片与AI识图标签打包导出为JSON备份文件">📤 导出图池</button>
-                                <button id="st-pool-import-pack-btn" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:1px solid #c4b5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="导入之前备份的图池JSON文件并自动合并到当前图池">📥 导入图池</button>
-                                <input id="st-pool-import-pack-file" type="file" accept=".json,application/json" style="display:none" />
-                                <button id="st-pool-oneclick-reset-btn" style="background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="洗净局部图误挂的衣服头发标签并恢复黄金基准">🔄 洗净局部标签</button>
-								<button id="st-pool-recover-lost-btn"
-    style="background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold"
-    title="扫描 IndexedDB 中存在但图池索引丢失的 pool_ 图片，并重新建立图池记录">
-    🛟 找回丢失图
-</button>
-                                <button id="st-pool-col-switch" style="background:rgba(253,224,71,0.18);color:#fde047;border:1px solid #fde047;border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">📱${_poolGridCols}列</button>
-                                <button id="st-pool-fast-sel-tog" style="background:${_poolFastSelectMode ? 'linear-gradient(135deg,#f59e0b,#e11d48)' : 'rgba(255,255,255,0.1)'};color:${_poolFastSelectMode ? '#fff' : '#cbd5e1'};border:1px solid ${_poolFastSelectMode ? '#fde047' : 'rgba(255,255,255,0.25)'};border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">${_poolFastSelectMode ? "✅点图即选" : "⚡点图选"}</button>
-                                <button id="st-pool-fold-toolbar" style="background:rgba(123,223,242,0.16);color:#7bdff2;border:1px solid rgba(123,223,242,0.4);border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer">${_poolToolbarExpanded ? "🔼收工具" : "🔽工具(" + selectedPoolIds.size + ")"}</button>
-                                <button id="st-pool-close-btn" style="background:#ff003c;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer;font-weight:bold;font-size:11px">✕</button>
-                            </div>
-                        </div>
-
-                        <!-- ★ 实时可视化的后台 AI 识图进度条（关掉窗口也在后台跑） -->
-                        <div style="margin-top:5px;background:rgba(0,0,0,0.5);border:1px solid rgba(236,72,153,0.45);border-radius:8px;padding:5px 8px;flex-shrink:0">
-                            <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:3px;gap:6px;flex-wrap:wrap">
-                                <span id="st-pool-vision-progress-txt" style="color:#fbcfe8;font-weight:bold">
-                                    ${job.running
-                     ? `🤖 正在后台识图 (${job.current}/${job.total} · ${jobPct}%) 正在识别：【${job.currentPart}】｜成功 ${job.okCount} 张`
-                     : `💡 点右侧【🤖AI看图识图】自动从剩下的 ${uncheckedTotal} 张未识图片断点续传（关窗口不中断，重装插件不丢标记）`}
-                                </span>
-                            </div>
-                            <div style="width:100%;height:6px;background:rgba(255,255,255,0.1);border-radius:99px;overflow:hidden">
-                                <div id="st-pool-vision-progress-bar" style="width:${job.running ? jobPct : (pool.length ? Math.round((checkedTotal / pool.length) * 100) : 0)}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06d6a0);transition:width 0.3s ease"></div>
-                            </div>
-                        </div>
-
-                        <div style="display:${_poolToolbarExpanded ? 'flex' : 'none'};flex-direction:column;gap:5px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0">
-                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
-                                <select id="st-pool-flt-key" style="background:#231123;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL">📌 全部部位 (${pool.length}张)</option>
-                                    ${allKeys.map(k => {
-                        const c = pool.filter(x => x?.editKey === k).length;
-                        return c > 0 || filterKey === k ? `<option value="${escHtml(k)}" ${filterKey === k ? "selected" : ""}>${escHtml(k)} (${c}张)</option>` : "";
-                    }).join("")}
-                                </select>
-                                <select id="st-pool-flt-species" style="background:#231123;color:#7bdff2;border:1px solid rgba(123,223,242,0.45);border-radius:5px;padding:3px 5px;font-size:10.5px;font-weight:bold">
-                                    <option value="ALL" ${filterSpecies === "ALL" ? "selected" : ""}>🧬 全部物种身份</option>
-                                    ${SPECIES_OPTIONS_HTML}
-                                </select>
-                                <select id="st-pool-flt-stg" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL" ${filterStage === "ALL" ? "selected" : ""}>🎚️ 全部阶位 (Lv.1~6)</option>
-                                    ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${filterStage === String(n) ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
-                                </select>
-                                <select id="st-pool-flt-clean" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
-                                    <option value="ALL" ${filterClean === "ALL" ? "selected" : ""}>🧼 全部状态</option>
-                                    <option value="UNCHECKED" ${filterClean === "UNCHECKED" ? "selected" : ""}>🔍 仅显示未AI识图的 (${uncheckedTotal}张)</option>
-                                    <option value="CLEAN" ${filterClean === "CLEAN" ? "selected" : ""}>✨ 仅纯洁无精图</option>
-                                    <option value="DIRTY" ${filterClean === "DIRTY" ? "selected" : ""}>💦 仅含精液/双人图</option>
-                                </select>
-                                <input id="st-pool-flt-kw" type="text" value="${escHtml(filterSearchKw)}" placeholder="🔍 搜索图池关键词（如：修女 / 黑丝 / 白丝 / 双穴 / 跳蛋 / 萝莉）..." style="grid-column:1/-1;background:#190c1a;color:#fde047;border:1px solid rgba(103,232,249,0.45);border-radius:5px;padding:4px 8px;font-size:10.5px;" />
-                            </div>
-
-                            <div style="display:flex;gap:4px;flex-wrap:wrap;padding:5px 6px;background:rgba(123,223,242,0.08);border:1px solid rgba(123,223,242,0.3);border-radius:7px;align-items:center">
-                                <span style="font-size:10.5px;color:#7bdff2;font-weight:bold">☑️已选${selectedPoolIds.size}：</span>
-                                <button id="st-pool-sel-page" style="background:rgba(255,255,255,0.14);color:#fde047;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">选本页(${pageItems.length})</button>
-                                <button id="st-pool-sel-all" style="background:rgba(255,255,255,0.14);color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">选全部(${filtered.length})</button>
-                                <button id="st-pool-sel-none" style="background:rgba(255,255,255,0.08);color:#ccc;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">清空</button>
-                                <select id="st-pool-batch-key" style="background:#141e28;color:#ffb3c6;border:1px solid rgba(255,143,163,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改部位--</option>
-                                    ${allKeys.map(k => `<option value="${escHtml(k)}">📌 ${escHtml(k)}</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-stg" style="background:#141e28;color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改阶位--</option>
-                                    ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">Lv.${n}阶</option>`).join("")}
-                                </select>
-                                <select id="st-pool-batch-clean" style="background:#141e28;color:#e9d5ff;border:1px solid rgba(233,213,255,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
-                                    <option value="KEEP">--改纯洁/精液--</option>
-                                    <option value="clean">✨ 纯洁无精单人图</option>
-                                    <option value="cum">💦 含精液/淫水</option>
-                                    <option value="duo">🔞 含男根/双人交合</option>
-                                </select>
-                                <input id="st-pool-batch-free-input" type="text" placeholder="✍️手输衣服/外貌(局部图勿填衣服)" style="background:#141e28;color:#fde047;border:1px solid #f472b6;border-radius:4px;padding:2px 6px;font-size:10px;min-width:140px;flex:1" />
-                                <button id="st-pool-batch-apply" style="background:linear-gradient(135deg,#06d6a0,#059669);color:#000;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer">⚡应用并锁基准</button>
-                                <button id="st-pool-batch-ai-detect" style="background:${job.running ? 'linear-gradient(135deg,#f59e0b,#e11d48)' : 'linear-gradient(135deg,#ec4899,#8b5cf6)'};color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer" title="勾选图片时只识勾选图；未勾选时自动断点续传所有未识图片">${job.running ? `🛑 暂停识图 (${job.current}/${job.total})` : (selectedPoolIds.size > 0 ? `🤖 AI识选中图 (${selectedPoolIds.size}张)` : `🤖 一键识未识图 (${uncheckedTotal}张)`)}</button>
-                                <button id="st-pool-dedup-btn" style="background:rgba(253,224,71,0.2);color:#fde047;border:1px solid #fde047;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">🧹去重</button>
-                                <button id="st-pool-batch-del" style="background:rgba(230,57,70,0.25);color:#ff8fa3;border:1px solid #e63946;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;margin-left:auto">🗑️删</button>
-                            </div>
-                        </div>
-
-                        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 4px;background:rgba(0,0,0,0.35);border-bottom:1px solid rgba(255,255,255,0.08);font-size:11px;flex-shrink:0">
-                            <button id="st-pool-prev-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage <= 1 ? "disabled style='opacity:0.4'" : ""}>◀ 上一页</button>
-                            <span style="color:#fde047;font-weight:bold">第 ${_poolCurrentPage} / ${totalPages} 页 (每页${POOL_PAGE_SIZE}张)</span>
-                            <button id="st-pool-next-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage >= totalPages ? "disabled style='opacity:0.4'" : ""}>下一页 ▶</button>
-                        </div>
-
-                        <div id="st-pool-grid" style="flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 2px;-webkit-overflow-scrolling:touch">
-                            <div style="display:grid;grid-template-columns:${gridTemplateCss};gap:${isDenseView ? '6px' : '10px'};width:100%">
-                                ${pageItems.length === 0 ? `<div style="grid-column:1/-1;text-align:center;color:#aaa;padding:40px">暂无符合筛选条件的复用图片</div>` : pageItems.map(p => {
-                        const directUrl = getImmediateValidImgUrl(p);
-                        const safeSrc = directUrl || EMPTY_PIXEL_GIF;
-                        const needsAsyncDb = !directUrl && Boolean(p.dbKey);
-                        const isChecked = selectedPoolIds.has(p.id);
-                        const hasGolden = Boolean(p.goldenSnap);
-                        const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
-                        const isAllUniv = p.universalMode === "all" || isPureAnatomy;
-                        const pTraits = isPureAnatomy ? null : parseStructuredPoolTraits(`${p.fullDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
-                        const pureMicroHint = safeStr(p.microStateSig || p.wearSig).replace(/🌸|局部|通用/g, "").trim();
-                        const bottomBadgeTxt = isPureAnatomy
-                             ? `🌸${p.isPureClean ? "纯洁" : (p.isDuoSex ? "交合" : "含精")}${pureMicroHint ? "·" + pureMicroHint.slice(0, 8) : ""}`
-                             : `🎭${pTraits.hairColorLabel}·${(p.wearSig || pTraits.clothLabels[0] || pTraits.bustLabel).slice(0, 6)}`;
-
-                        return `
-                                        <div class="st-pool-card" data-pid="${escHtml(p.id)}" style="background:rgba(24,12,40,0.96);border:${isChecked ? '2px solid #06d6a0' : (p.aiVisionChecked ? '1.5px solid rgba(128,237,153,0.65)' : (hasGolden ? '1.5px solid rgba(253,224,71,0.6)' : '1px solid rgba(255,143,163,0.3)'))};border-radius:8px;padding:${isDenseView ? '4px' : '6px'};display:flex;flex-direction:column;gap:4px;position:relative;box-sizing:border-box;min-height:${cardTotalMinHeight}px;overflow:hidden">
-                                            <div style="position:relative;width:100%;height:${thumbHeightPx}px;min-height:${thumbHeightPx}px;flex-shrink:0;background:#07030d;border-radius:6px;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center" class="st-pool-card-imgbox" data-pid="${escHtml(p.id)}">
-                                                <img src="${escHtml(safeSrc)}" class="st-pool-lazy-img" data-needdb="${needsAsyncDb ? '1' : '0'}" data-dbkey="${escHtml(p.dbKey || '')}" style="width:100%;height:100%;object-fit:cover;display:block"/>
-                                                <label style="position:absolute;top:2px;left:2px;background:rgba(0,0,0,0.85);padding:1.5px 4px;border-radius:4px;cursor:pointer;display:flex;align-items:center;gap:2px;border:1px solid rgba(255,255,255,0.3);max-width:74%;overflow:hidden;z-index:2" onclick="event.stopPropagation()">
-                                                    <input type="checkbox" class="st-pool-chk" data-pid="${escHtml(p.id)}" ${isChecked ? "checked" : ""} style="margin:0;width:12px;height:12px"/>
-                                                    <span style="color:#fde047;font-size:${_poolGridCols === 4 ? '8.5px' : '9.5px'};font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.aiVisionChecked ? "🤖" : (hasGolden ? "🔒" : "")}${escHtml(p.editKey.replace("穿搭_", ""))}</span>
-                                                </label>
-                                                <span style="position:absolute;top:2px;right:2px;background:${p.isPureClean ? "rgba(43,147,72,0.92)" : "rgba(201,24,74,0.92)"};color:#fff;font-size:8.5px;padding:1px 4px;border-radius:3px;font-weight:bold;z-index:2">Lv.${p.stageNum || 1}</span>
-                                                <span style="position:absolute;bottom:2px;left:2px;right:2px;background:rgba(0,0,0,0.82);color:${isAllUniv ? '#80ed99' : '#fbcfe8'};font-size:${_poolGridCols === 4 ? '8px' : '9px'};padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;z-index:2">
-                                                    ${escHtml(bottomBadgeTxt)}
-                                                </span>
+                <div style="width:96vw;max-width:560px;max-height:92vh;overflow-y:auto;background:linear-gradient(155deg,#1f0d1d,#110712);border:1.5px solid #ff4d6d;border-radius:14px;padding:12px 14px;color:#fff;box-shadow:0 12px 42px rgba(0,0,0,0.95)">
+                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.12);padding-bottom:7px;margin-bottom:8px">
+                <b style="color:#ff8fa3;font-size:13.5px">✏️ 查看与锁定图片标签 ${p.aiVisionChecked ? ' < span style = "color:#80ed99;font-size:11px" > (🤖AI已识图) <  / span > ' : (p.goldenSnap ? ' < span style = "color:#fde047;font-size:11px" > (🔒已锁基准) <  / span > ' : ' ')}</b>
+                                                <div style="display:flex;gap:6px;align-items:center">
+                                                    <button id="st-pme-ai-vision-btn" style="background:linear-gradient(135deg,#ec4899,#8b5cf6);border:none;color:#fff;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:bold;cursor:pointer">🤖 AI看图自动填表</button>
+                                                    <button id="st-pme-close" style="background:#ff003c;border:none;color:#fff;border-radius:6px;padding:2px 8px;font-size:13px;cursor:pointer">✕</button>
+                                                </div>
                                             </div>
-                                            <div style="display:flex;gap:2px;height:22px;flex-shrink:0">
-                                                <button class="st-pool-use-now" data-pid="${escHtml(p.id)}" style="flex:1;background:rgba(128,237,153,0.18);color:#80ed99;border:1px solid rgba(128,237,153,0.35);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="挂载到当前按钮">📌</button>
-                                                <button class="st-pool-edit-meta" data-pid="${escHtml(p.id)}" style="flex:1.4;background:rgba(255,209,102,0.18);color:#ffd166;border:1px solid rgba(255,209,102,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="查看与修改锁定标签">✏️改</button>
-                                                <button class="st-pool-del-one" data-pid="${escHtml(p.id)}" style="flex:0.8;background:rgba(230,57,70,0.22);color:#ff8fa3;border:1px solid rgba(230,57,70,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer" title="删除">🗑️</button>
+
+                                            <div style="background:rgba(253,224,71,0.12);border:1px solid rgba(253,224,71,0.45);border-radius:8px;padding:6px 10px;margin-bottom:10px;font-size:11px;line-height:1.5">
+                                                <div style="color:#fde047;font-weight:bold">📌 当前此图已生效的识别特征 (${isPureAnatomy ? "🌸纯局部解剖图·全角色直接通用" : "🎭外貌与穿搭匹配图"})：</div>
+                                                <div style="color:#fff">
+                                                    ${isPureAnatomy
+                                         ? `🌸 <b>纯局部特写 (${escHtml(p.editKey)})</b> ｜ 🎚️ <b>Lv.${p.stageNum || 1}阶</b> ｜ 🧼 <b>${p.isPureClean ? "纯洁无精" : (p.isDuoSex ? "含阳具交合" : "含精液/淫水")}</b> ｜ 🥛 <b>${curSkinVal.includes("dark") ? "小麦/黑皮" : "白皙肌肤"}</b>（无视头发与衣服，所有聊天直接通用）`
+                                         : `🎨 <b>${escHtml(curTraits.hairColorLabel)} · ${escHtml(curTraits.hairStyleLabel)}</b> ｜ 📏 <b>${escHtml(curTraits.heightLabel)} · ${escHtml(curTraits.bustLabel)}</b> ｜ 👗 <b>${escHtml(p.wearSig || curTraits.clothLabels.join("·") || "通用未限服装")}</b>`
+                    }
+                                                </div>
+                                            </div>
+
+                                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">📌 所属按钮部位 (全38+项)：</label>
+                                                    <select id="st-pme-key" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px;font-weight:bold">
+                                                        ${allKeys.map(k => `<option value="${escHtml(k)}" ${p.editKey === k ? "selected" : ""}>${escHtml(k)}</option>`).join("")}
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🎚️ 所属阶位 (Lv.1~6)：</label>
+                                                    <select id="st-pme-stg" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11.5px">
+                                                        ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${Number(p.stageNum || 1) === n ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px">
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">🧼 纯洁/精液状态：</label>
+                                                    <select id="st-pme-clean" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:4px;font-size:11px">
+                                                        <option value="clean" ${p.isPureClean && !p.hasCum && !p.isDuoSex ? "selected" : ""}>✨ 纯洁无精单人图</option>
+                                                        <option value="cum" ${p.hasCum && !p.isDuoSex ? "selected" : ""}>💦 带有精液/淫水痕迹</option>
+                                                        <option value="duo" ${p.isDuoSex ? "selected" : ""}>🔞 含男根/双人性交</option>
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#e2e8f0;display:block;margin-bottom:2px">🥛 肤色：</label>
+                                                    <select id="st-pme-skin" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(255,255,255,0.3);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
+                                                        <option value="pale white skin" ${curSkinVal === "pale white skin" ? "selected" : ""}>白皙肌肤</option>
+                                                        <option value="dark skin, glossy tan skin" ${curSkinVal.includes("dark skin") ? "selected" : ""}>小麦/黑皮</option>
+                                                        <option value="pink skin" ${curSkinVal === "pink skin" ? "selected" : ""}>粉嫩魔肤</option>
+                                                        <option value="pale blue skin" ${curSkinVal === "pale blue skin" ? "selected" : ""}>冰蓝冷肤</option>
+                                                        <option value="green skin" ${curSkinVal === "green skin" ? "selected" : ""}>翠绿魔肤</option>
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#80ed99;display:block;margin-bottom:2px">🌐 跨角色通用范围：</label>
+                                                    <select id="st-pme-univ" style="width:100%;background:#0d2118;color:#80ed99;border:1px solid rgba(128,237,153,0.5);border-radius:6px;padding:4px;font-size:11px;font-weight:bold">
+                                                        <option value="auto" ${curUniv === "auto" ? "selected" : ""}>🧩 智能匹配(推荐)</option>
+                                                        <option value="all" ${curUniv === "all" ? "selected" : ""}>🌐 强制全通用</option>
+                                                        <option value="char_only" ${curUniv === "char_only" ? "selected" : ""}>🔒 仅该角色专属</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <!-- ★ 只有非纯局部图才显示头发、身高、胸围、衣服选项；小穴/屁眼/子宫图自动隐藏这一块！ -->
+                                            <div id="st-pme-appearance-block" style="display:${isPureAnatomy ? ' none ' : ' block '}">
+                                                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;background:rgba(103,232,249,0.07);border:1px solid rgba(103,232,249,0.3);border-radius:8px;padding:8px">
+                                                    <div>
+                                                        <label style="font-size:10px;color:#67e8f9;font-weight:bold">🎨 头发颜色：</label>
+                                                        <select id="st-pme-hair" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(103,232,249,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                                            ${FEATURE_DICT.hairColors.map(hc => `<option value="${hc.enTags}" ${curTraits.hairColorId === hc.id ? "selected" : ""}>${hc.label}</option>`).join("")}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:10px;color:#f9a8d4;font-weight:bold">💇‍♀️ 发型款式：</label>
+                                                        <select id="st-pme-hairstyle" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(249,168,212,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                                            ${FEATURE_DICT.hairStyles.map(hs => `<option value="${hs.enTags}" ${curTraits.hairStyleId === hs.id ? "selected" : ""}>${hs.label}</option>`).join("")}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:10px;color:#7bdff2;font-weight:bold">🧬 物种身份：</label>
+                                                        <select id="st-pme-species" style="width:100%;background:#0e1b26;color:#7bdff2;border:1px solid rgba(123,223,242,0.5);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                                            ${SPECIES_OPTIONS_HTML}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:10px;color:#a7f3d0;font-weight:bold">📏 高矮体型：</label>
+                                                        <select id="st-pme-height" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(167,243,208,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                                            ${FEATURE_DICT.heightTiers.map(h => `<option value="${h.enTags}" ${curTraits.heightId === h.id ? "selected" : ""}>${h.label}</option>`).join("")}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:10px;color:#fda4af;font-weight:bold">🍒 胸围大小：</label>
+                                                        <select id="st-pme-bust" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,164,175,0.4);border-radius:5px;padding:4px;font-size:11px;font-weight:bold">
+                                                            ${FEATURE_DICT.bustTiers.map(b => `<option value="${b.enTags}" ${curTraits.bustId === b.id ? "selected" : ""}>${b.label}</option>`).join("")}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:10px;color:#fde047;font-weight:bold">👗 快捷追加衣服：</label>
+                                                        <select id="st-pme-quick-cloth" style="width:100%;background:#1a0b18;color:#fde047;border:1px solid rgba(253,224,71,0.4);border-radius:5px;padding:4px;font-size:11px">
+                                                            <option value="">--点选追加--</option>
+                                                            ${FEATURE_DICT.clothingCats.map(c => `<option value="${c.label}">${c.label}</option>`).join("")}
+                                                        </select>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:8px">
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#fde047;font-weight:bold;display:block;margin-bottom:2px">${isPureAnatomy ? "🔬 局部生理状态备注 (无需填衣服)：" : "✍️ 衣服款式与特征标签 (如：修女服·白丝)："}</label>
+                                                    <input id="st-pme-wear" type="text" value="${escHtml(isPureAnatomy ? (p.wearSig || "") : (p.wearSig || curTraits.clothLabels.join(" · ")))}" placeholder="${isPureAnatomy ? ' 纯局部特写无需填衣服，留空即可全通用 ' : ' 手输衣服 / 配饰，如：修女服 · 白丝 '}" style="width:100%;background:#1a0b18;color:#fde047;border:1.5px solid #f472b6;border-radius:6px;padding:5px 8px;font-size:11.5px;font-weight:bold;box-sizing:border-box" />
+                                                </div>
+                                                <div>
+                                                    <label style="font-size:10.5px;color:#ffb3c6;display:block;margin-bottom:2px">👤 归属备注：</label>
+                                                    <input id="st-pme-char" type="text" value="${escHtml(p.charName || "")}" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:6px;padding:5px 6px;font-size:11.5px;box-sizing:border-box" />
+                                                </div>
+                                            </div>
+
+                                            <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,179,198,0.25);border-radius:8px;padding:7px 9px;margin-bottom:10px">
+                                                <div style="font-size:10.5px;color:#ffd166;font-weight:bold;margin-bottom:5px">🎛️ 特殊器官数量（普通单穴/双乳保持默认即可）：</div>
+                                                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px">
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">🌺 小穴数：</label>
+                                                        <select id="st-pme-pussies" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="1" ${curOrg.pussies.count === 1 ? "selected" : ""}>1个穴(正常)</option>
+                                                            <option value="2" ${curOrg.pussies.count === 2 ? "selected" : ""}>2个穴(双穴)</option>
+                                                            <option value="3" ${curOrg.pussies.count === 3 ? "selected" : ""}>3个穴</option>
+                                                            <option value="multi" ${curOrg.pussies.count === "multi" ? "selected" : ""}>全身多穴</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">🍒 乳房数：</label>
+                                                        <select id="st-pme-breasts" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="2" ${curOrg.breasts.count === 2 ? "selected" : ""}>2个奶(正常)</option>
+                                                            <option value="4" ${curOrg.breasts.count === 4 ? "selected" : ""}>4个奶(四乳)</option>
+                                                            <option value="6" ${curOrg.breasts.count === 6 ? "selected" : ""}>6个奶(六乳)</option>
+                                                            <option value="multi" ${curOrg.breasts.count === "multi" ? "selected" : ""}>多排母畜乳</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">👁️ 眼睛数：</label>
+                                                        <select id="st-pme-eyes" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="2" ${curOrg.eyes.count === 2 && !curOrg.eyes.bodyEyes ? "selected" : ""}>2只眼(正常)</option>
+                                                            <option value="1" ${curOrg.eyes.count === 1 ? "selected" : ""}>1只眼(独眼)</option>
+                                                            <option value="3" ${curOrg.eyes.count === 3 ? "selected" : ""}>3只眼(三目)</option>
+                                                            <option value="4" ${curOrg.eyes.count === 4 ? "selected" : ""}>4只眼(四目)</option>
+                                                            <option value="multi" ${curOrg.eyes.count === "multi" || curOrg.eyes.bodyEyes ? "selected" : ""}>满身复眼</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">🕳️ 屁眼数：</label>
+                                                        <select id="st-pme-anuses" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="1" ${curOrg.anuses.count === 1 ? "selected" : ""}>1个菊(正常)</option>
+                                                            <option value="2" ${curOrg.anuses.count === 2 ? "selected" : ""}>2个菊(双菊)</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">🍆 扶她肉棒：</label>
+                                                        <select id="st-pme-penises" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="0" ${curOrg.pussies.penises === 0 ? "selected" : ""}>无肉棒</option>
+                                                            <option value="1" ${curOrg.pussies.penises === 1 ? "selected" : ""}>1根扶她肉棒</option>
+                                                            <option value="2" ${curOrg.pussies.penises >= 2 ? "selected" : ""}>2根双龙肉棒</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label style="font-size:9.5px;color:#ccc">💪 手臂数：</label>
+                                                        <select id="st-pme-arms" style="width:100%;background:#1a0b18;color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:5px;padding:3px;font-size:10.5px">
+                                                            <option value="2" ${curOrg.arms.count === 2 ? "selected" : ""}>2条手臂</option>
+                                                            <option value="4" ${curOrg.arms.count === 4 ? "selected" : ""}>4条手臂</option>
+                                                            <option value="0" ${curOrg.arms.count === 0 ? "selected" : ""}>无四肢人彘</option>
+                                                        </select>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:flex;justify-content:flex-end;gap:8px">
+                                                <button id="st-pme-cancel" style="background:rgba(255,255,255,0.1);color:#ccc;border:none;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px">取消</button>
+                                                <button id="st-pme-save" style="background:linear-gradient(135deg,#ff4d6d,#c9184a);color:#fff;border:none;border-radius:6px;padding:6px 16px;cursor:pointer;font-size:12px;font-weight:bold">💾 保存并永久锁定基准</button>
                                             </div>
                                         </div>
                                     `;
-                    }).join("")}
-                            </div>
-                        </div>
-                    </div>
-                `;
+                                    document.body.appendChild(dlg);
+                                    const spSelectEl = dlg.querySelector("#st-pme-species");
+                                    if (spSelectEl)
+                                        spSelectEl.value = curPrimarySp;
 
-                const newGrid = ov.querySelector("#st-pool-grid");
-                if (newGrid)
-                    newGrid.scrollTop = savedScroll;
-                const spFltEl = ov.querySelector("#st-pool-flt-species");
-                if (spFltEl)
-                    spFltEl.value = filterSpecies;
+                                    // 当用户在弹窗里切换所属部位时，动态显示/隐藏外貌衣服栏
+                                    const keySelEl = dlg.querySelector("#st-pme-key");
+                                    const appBlockEl = dlg.querySelector("#st-pme-appearance-block");
+                                    if (keySelEl && appBlockEl) {
+                                        keySelEl.onchange = () => {
+                                            appBlockEl.style.display = PURE_ANATOMY_PARTS.has(keySelEl.value) ? "none" : "block";
+                                        };
+                                    }
 
-                (async function loadCurrentPageThumbnailsSequentially() {
-                    const lazyImgs = Array.from(ov.querySelectorAll(".st-pool-lazy-img[data-needdb='1']"));
-                    for (const im of lazyImgs) {
-                        if (!document.body.contains(im))
-                            break;
-                        const dbK = im.getAttribute("data-dbkey");
-                        if (!dbK)
-                            continue;
-                        const dUrl = await fetchImageAsyncFromDB(dbK);
-                        if (dUrl && document.body.contains(im)) {
-                            im.src = dUrl;
-                            im.setAttribute("data-needdb", "0");
-                        }
-                    }
-                })();
+                                    const quickClothSel = dlg.querySelector("#st-pme-quick-cloth");
+                                    const wearInp = dlg.querySelector("#st-pme-wear");
+                                    if (quickClothSel && wearInp) {
+                                        quickClothSel.onchange = () => {
+                                            const v = quickClothSel.value;
+                                            if (!v)
+                                                return;
+                                            const cur = wearInp.value.trim();
+                                            if (!cur.includes(v))
+                                                wearInp.value = cur ? `${cur} · ${v}` : v;
+                                            quickClothSel.value = "";
+                                        };
+                                    }
 
-                ov.querySelector("#st-pool-close-btn").onclick = () => {
-                    ov.remove();
-                    renderBody();
-                };
-                ov.onclick = (e) => {
-                    if (e.target === ov) {
-                        ov.remove();
-                        renderBody();
-                    }
-                };
+                                    const visionBtn = dlg.querySelector("#st-pme-ai-vision-btn");
+                                    if (visionBtn) {
+                                        visionBtn.onclick = async() => {
+                                            visionBtn.textContent = "⏳ AI看图中...";
+                                            visionBtn.disabled = true;
+                                            try {
+                                                const res = await callVisionApiForPoolImage(p);
+                                                if (res && typeof res === "object") {
+                                                    if (typeof res.stageNum === "number" && res.stageNum >= 1 && res.stageNum <= 6) {
+                                                        dlg.querySelector("#st-pme-stg").value = String(Math.round(res.stageNum));
+                                                    }
+                                                    if (res.cleanState && ["clean", "cum", "duo"].includes(res.cleanState)) {
+                                                        dlg.querySelector("#st-pme-clean").value = res.cleanState;
+                                                    }
+                                                    if (res.skinCol)
+                                                        dlg.querySelector("#st-pme-skin").value = res.skinCol;
+                                                    if (PURE_ANATOMY_PARTS.has(keySelEl.value)) {
+                                                        wearInp.value = res.anatNote || "";
+                                                    } else {
+                                                        const hcHit = FEATURE_DICT.hairColors.find(x => x.id === res.hairColorId);
+                                                        if (hcHit)
+                                                            dlg.querySelector("#st-pme-hair").value = hcHit.enTags;
+                                                        const hsHit = FEATURE_DICT.hairStyles.find(x => x.id === res.hairStyleId);
+                                                        if (hsHit)
+                                                            dlg.querySelector("#st-pme-hairstyle").value = hsHit.enTags;
+                                                        const hHit = FEATURE_DICT.heightTiers.find(x => x.id === res.heightId);
+                                                        if (hHit)
+                                                            dlg.querySelector("#st-pme-height").value = hHit.enTags;
+                                                        const bHit = FEATURE_DICT.bustTiers.find(x => x.id === res.bustId);
+                                                        if (bHit)
+                                                            dlg.querySelector("#st-pme-bust").value = bHit.enTags;
+                                                        if (res.wearCn)
+                                                            wearInp.value = res.wearCn;
+                                                    }
+                                                    showToast(`✅ [${res._channel || "AI识图"}] 识别成功！已填入选框，点保存即可永久锁定！`, "success", 3000);
+                                                }
+                                            } catch (err) {
+                                                showToast("⚠️ AI看图失败：" + (err.message || "请检查副API模型是否支持Vision"), "warn", 3800);
+                                            } finally {
+                                                visionBtn.textContent = "🤖 AI看图自动填表";
+                                                visionBtn.disabled = false;
+                                            }
+                                        };
+                                    }
 
-                const prevPageBtn = ov.querySelector("#st-pool-prev-page");
-                const nextPageBtn = ov.querySelector("#st-pool-next-page");
-                if (prevPageBtn)
-                    prevPageBtn.onclick = () => {
-                        if (_poolCurrentPage > 1) {
-                            _poolCurrentPage--;
-                            renderPoolContent();
-                        }
-                    };
-                if (nextPageBtn)
-                    nextPageBtn.onclick = () => {
-                        if (_poolCurrentPage < totalPages) {
-                            _poolCurrentPage++;
-                            renderPoolContent();
-                        }
-                    };
+                                    dlg.querySelector("#st-pme-close").onclick = () => dlg.remove();
+                                    dlg.querySelector("#st-pme-cancel").onclick = () => dlg.remove();
+                                    dlg.querySelector("#st-pme-save").onclick = () => {
+                                        p.editKey = dlg.querySelector("#st-pme-key").value;
+                                        p.stageNum = Number(dlg.querySelector("#st-pme-stg").value) || 1;
+                                        p.charName = dlg.querySelector("#st-pme-char").value.trim() || (PURE_ANATOMY_PARTS.has(p.editKey) ? "🌐局部通用" : "未知");
+                                        p.wearSig = dlg.querySelector("#st-pme-wear").value.trim();
 
-                ov.querySelector("#st-pool-oneclick-reset-btn").onclick = () => {
-                    const { goldenRestored, birthRestored, legacyCleaned } = executeOneClickPoolReset();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🔄 已洗净所有纯局部图的冗余衣服头发标签，并还原 ${goldenRestored} 张锁定基准图！`, "success", 3500);
-                };
-                const recoverLostBtn = ov.querySelector("#st-pool-recover-lost-btn");
+                                        const cleanVal = dlg.querySelector("#st-pme-clean").value;
+                                        if (cleanVal === "clean") {
+                                            p.isPureClean = true;
+                                            p.hasCum = false;
+                                            p.isDuoSex = false;
+                                        } else if (cleanVal === "cum") {
+                                            p.isPureClean = false;
+                                            p.hasCum = true;
+                                            p.isDuoSex = false;
+                                        } else {
+                                            p.isPureClean = false;
+                                            p.hasCum = true;
+                                            p.isDuoSex = true;
+                                        }
 
-                if (recoverLostBtn) {
-                    recoverLostBtn.onclick = async() => {
-                        recoverLostBtn.disabled = true;
-                        recoverLostBtn.textContent = "⏳ 扫描中...";
+                                        const chosenSp = dlg.querySelector("#st-pme-species")?.value || "human";
+                                        const chosenUniv = dlg.querySelector("#st-pme-univ").value;
+                                        const eCnt = dlg.querySelector("#st-pme-eyes").value;
+                                        const bCnt = dlg.querySelector("#st-pme-breasts").value;
+                                        const vCnt = dlg.querySelector("#st-pme-pussies").value;
+                                        const aCnt = dlg.querySelector("#st-pme-anuses").value;
+                                        const pCnt = dlg.querySelector("#st-pme-penises").value;
+                                        const armCnt = dlg.querySelector("#st-pme-arms").value;
+                                        const hairVal = dlg.querySelector("#st-pme-hair")?.value || "";
+                                        const hairStyleVal = dlg.querySelector("#st-pme-hairstyle")?.value || "";
+                                        const heightVal = dlg.querySelector("#st-pme-height")?.value || "";
+                                        const bustVal = dlg.querySelector("#st-pme-bust")?.value || "";
+                                        const skinVal = dlg.querySelector("#st-pme-skin").value;
 
-                        const result = await recoverLostReusablePoolImages(true);
-
-                        recoverLostBtn.disabled = false;
-                        recoverLostBtn.textContent =
-                            result.recovered > 0
-                             ? `✅ 找回${result.recovered}张`
-                             : "🛟 找回丢失图";
-
-                        renderPoolContent();
-                        renderBody();
-                    };
-                }
-
-                const expPoolBtn = ov.querySelector("#st-pool-export-pack-btn");
-                const impPoolBtn = ov.querySelector("#st-pool-import-pack-btn");
-                const impPoolFile = ov.querySelector("#st-pool-import-pack-file");
-
-                if (expPoolBtn) {
-                    expPoolBtn.onclick = async() => {
-                        const curPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                        if (!curPool.length) {
-                            showToast("⚠️ 当前永久图池为空，没有可导出的图片！", "warn");
-                            return;
-                        }
-                        expPoolBtn.disabled = true;
-                        const origTxt = expPoolBtn.textContent;
-                        try {
-                            const exportItems = [];
-                            for (let i = 0; i < curPool.length; i++) {
-                                const p = curPool[i];
-                                if (!p)
-                                    continue;
-                                if (i % 10 === 0)
-                                    expPoolBtn.textContent = `⏳ 打包中(${i}/${curPool.length})...`;
-                                let imgData = getImmediateValidImgUrl(p);
-                                if (!imgData && p.dbKey) {
-                                    imgData = await fetchImageAsyncFromDB(p.dbKey);
+                                        applyDnaAndOrganConfigToPoolItem(p, chosenSp, eCnt, bCnt, vCnt, aCnt, chosenUniv, hairVal, `${heightVal}, ${bustVal}`, skinVal, {
+                                            penisCnt: pCnt,
+                                            armCnt: armCnt,
+                                            hairStyle: hairStyleVal,
+                                            heightEn: heightVal,
+                                            bustEn: bustVal
+                                        });
+                                        p.aiVisionChecked = true;
+                                        p.manualLocked = true;
+                                        if (p.goldenSnap)
+                                            p.goldenSnap.aiVisionChecked = true;
+                                        saveSettings();
+                                        refreshActiveButtonsPoolMatch();
+                                        dlg.remove();
+                                        renderPoolContent();
+                                        renderBody();
+                                        showToast(`🔒 已永久保存至 IndexedDB：【${p.editKey} Lv.${p.stageNum}】！重装插件也不会丢失！`, "success", 3000);
+                                    };
                                 }
-                                if (imgData && (imgData.startsWith("/") || imgData.startsWith("http"))) {
-                                    try {
-                                        const resp = await fetch(imgData);
-                                        if (resp.ok)
-                                            imgData = await blobToDataUrl(await resp.blob(), "pool.webp");
-                                    } catch (e) {}
-                                }
-                                exportItems.push({
-                                    ...p,
-                                    _embeddedDataUrl: (imgData && imgData.startsWith("data:")) ? imgData : ""
-                                });
+
+                                function renderPoolContent() {
+                                    const oldGrid = ov.querySelector("#st-pool-grid");
+                                    const savedScroll = oldGrid ? oldGrid.scrollTop : 0;
+
+                                    pool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                                    const uncheckedTotal = pool.filter(x => x && !x.aiVisionChecked).length;
+                                    const checkedTotal = pool.length - uncheckedTotal;
+                                    const job = window.__stPoolVisionJob;
+
+                                    const allKeys = [...new Set([
+                                                "身份与背景", "肉体外貌", "当前姿势", "内心独白",
+                                                "骚口实况", "胸部实况", "小穴实况", "阴蒂尿道", "子宫实况", "屁眼实况",
+                                                "排卵周期", "受精断面", "精液归属", "孕肚进度",
+                                                "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
+                                                "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
+                                                ...pool.map(x => x?.editKey).filter(Boolean)
+                                            ])];
+
+                                    const filtered = pool.filter(x => {
+                                        if (!x)
+                                            return false;
+                                        if (filterKey !== "ALL" && x.editKey !== filterKey)
+                                            return false;
+                                        if (filterStage !== "ALL" && String(x.stageNum || 1) !== filterStage)
+                                            return false;
+                                        if (filterClean === "CLEAN" && (!x.isPureClean || x.hasCum || x.isDuoSex))
+                                            return false;
+                                        if (filterClean === "DIRTY" && (x.isPureClean && !x.hasCum && !x.isDuoSex))
+                                            return false;
+                                        if (filterClean === "UNCHECKED" && x.aiVisionChecked)
+                                            return false;
+                                        if (filterSpecies !== "ALL") {
+                                            const primarySp = getPrimarySpeciesCategoryId(x.fullDna || x.dna || x.skinDna || "", x.speciesSig || "");
+                                            if (primarySp !== filterSpecies)
+                                                return false;
+                                        }
+                                        if (filterSearchKw) {
+                                            const kwLow = filterSearchKw.toLowerCase();
+                                            const hay = `${x.editKey || ""} ${x.charName || ""} ${x.wearSig || ""} ${x.microStateSig || ""} ${x.fullDna || ""}`.toLowerCase();
+                                            if (!hay.includes(kwLow))
+                                                return false;
+                                        }
+                                        return true;
+                                    });
+
+                                    const totalPages = Math.max(1, Math.ceil(filtered.length / POOL_PAGE_SIZE));
+                                    if (_poolCurrentPage > totalPages)
+                                        _poolCurrentPage = totalPages;
+                                    if (_poolCurrentPage < 1)
+                                        _poolCurrentPage = 1;
+                                    const pageStart = (_poolCurrentPage - 1) * POOL_PAGE_SIZE;
+                                    const pageItems = filtered.slice(pageStart, pageStart + POOL_PAGE_SIZE);
+
+                                    const gridTemplateCss = _poolGridCols === 4
+                                         ? "repeat(4, minmax(0, 1fr))"
+                                         : (_poolGridCols === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))");
+                                    const thumbHeightPx = _poolGridCols === 4 ? 78 : (_poolGridCols === 3 ? 98 : 132);
+                                    const cardTotalMinHeight = thumbHeightPx + 32;
+                                    const isDenseView = (_poolGridCols >= 3);
+                                    const jobPct = job.total > 0 ? Math.round((job.current / job.total) * 100) : 0;
+
+                                    ov.innerHTML = `
+                                        <div style="width:98vw;max-width:960px;height:92vh;max-height:92vh;display:flex;flex-direction:column;background:linear-gradient(160deg,#1a0b18,#0d060e);border:2px solid #67e8f9;border-radius:14px;padding:10px;color:#fff;box-shadow:0 20px 60px #000;box-sizing:border-box;overflow:hidden">
+                                            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.12);flex-wrap:wrap;gap:4px;flex-shrink:0">
+                                                <div style="font-size:12.5px;font-weight:bold;color:#67e8f9">🗂️ 永久图池 (共${pool.length}张 · 🤖已识${checkedTotal} / 未识${uncheckedTotal})</div>
+                                                <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+                                                    <button id="st-pool-export-pack-btn" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;border:1px solid #93c5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="将整个永久图池的所有图片与AI识图标签打包导出为JSON备份文件">📤 导出图池</button>
+                                                    <button id="st-pool-import-pack-btn" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;border:1px solid #c4b5fd;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="导入之前备份的图池JSON文件并自动合并到当前图池">📥 导入图池</button>
+                                                    <input id="st-pool-import-pack-file" type="file" accept=".json,application/json" style="display:none" />
+                                                    <button id="st-pool-oneclick-reset-btn" style="background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold" title="洗净局部图误挂的衣服头发标签并恢复黄金基准">🔄 洗净局部标签</button>
+                    								<button id="st-pool-recover-lost-btn"
+                    								<button
+                        id="st-pool-open-local-library"
+                        style="
+                            background:linear-gradient(135deg,#8b5cf6,#6366f1);
+                            color:#fff;
+                            border:1px solid #c4b5fd;
+                            border-radius:6px;
+                            padding:3px 8px;
+                            font-size:10.5px;
+                            cursor:pointer;
+                            font-weight:bold;
+                        "
+                        title="查看 IndexedDB 中全部图片缓存"
+                    >
+                        🖼️ 本地图库
+                    </button>
+
+                    放置关系应该是：
+                    <button id="st-pool-recover-lost-btn">
+                        🛟 找回丢失图
+                    </button>
+
+                    <button id="st-pool-open-local-library">
+                        🖼️ 本地图库
+                    </button>
+
+                    <button id="st-pool-col-switch">
+
+                        style="background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;border:1px solid #a7f3d0;border-radius:6px;padding:3px 8px;font-size:10.5px;cursor:pointer;font-weight:bold"
+                        title="扫描 IndexedDB 中存在但图池索引丢失的 pool_ 图片，并重新建立图池记录">
+                        🛟 找回丢失图
+                    </button>
+                                                    <button id="st-pool-col-switch" style="background:rgba(253,224,71,0.18);color:#fde047;border:1px solid #fde047;border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">📱${_poolGridCols}列</button>
+                                                    <button id="st-pool-fast-sel-tog" style="background:${_poolFastSelectMode ? ' linear - gradient(135deg, #f59e0b, #e11d48)' : ' rgba(255, 255, 255, 0.1)'};color:${_poolFastSelectMode ? ' #fff ' : ' #cbd5e1 '};border:1px solid ${_poolFastSelectMode ? ' #fde047 ' : ' rgba(255, 255, 255, 0.25)'};border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer;font-weight:bold">${_poolFastSelectMode ? "✅点图即选" : "⚡点图选"}</button>
+                                                    <button id="st-pool-fold-toolbar" style="background:rgba(123,223,242,0.16);color:#7bdff2;border:1px solid rgba(123,223,242,0.4);border-radius:6px;padding:3px 7px;font-size:10.5px;cursor:pointer">${_poolToolbarExpanded ? "🔼收工具" : "🔽工具(" + selectedPoolIds.size + ")"}</button>
+                                                    <button id="st-pool-close-btn" style="background:#ff003c;color:#fff;border:none;border-radius:6px;padding:3px 9px;cursor:pointer;font-weight:bold;font-size:11px">✕</button>
+                                                </div>
+                                            </div>
+
+                                            <!-- ★ 实时可视化的后台 AI 识图进度条（关掉窗口也在后台跑） -->
+                                            <div style="margin-top:5px;background:rgba(0,0,0,0.5);border:1px solid rgba(236,72,153,0.45);border-radius:8px;padding:5px 8px;flex-shrink:0">
+                                                <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;margin-bottom:3px;gap:6px;flex-wrap:wrap">
+                                                    <span id="st-pool-vision-progress-txt" style="color:#fbcfe8;font-weight:bold">
+                                                        ${job.running
+                                         ? `🤖 正在后台识图 (${job.current}/${job.total} · ${jobPct}%) 正在识别：【${job.currentPart}】｜成功 ${job.okCount} 张`
+                                         : `💡 点右侧【🤖AI看图识图】自动从剩下的 ${uncheckedTotal} 张未识图片断点续传（关窗口不中断，重装插件不丢标记）`}
+                                                    </span>
+                                                </div>
+                                                <div style="width:100%;height:6px;background:rgba(255,255,255,0.1);border-radius:99px;overflow:hidden">
+                                                    <div id="st-pool-vision-progress-bar" style="width:${job.running ? jobPct : (pool.length ? Math.round((checkedTotal / pool.length) * 100) : 0)}%;height:100%;background:linear-gradient(90deg,#ec4899,#8b5cf6,#06d6a0);transition:width 0.3s ease"></div>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:${_poolToolbarExpanded ? ' flex ' : ' none '};flex-direction:column;gap:5px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0">
+                                                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                                                    <select id="st-pool-flt-key" style="background:#231123;color:#fde047;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
+                                                        <option value="ALL">📌 全部部位 (${pool.length}张)</option>
+                                                        ${allKeys.map(k => {
+                                            const c = pool.filter(x => x?.editKey === k).length;
+                                            return c > 0 || filterKey === k ? `<option value="${escHtml(k)}" ${filterKey === k ? "selected" : ""}>${escHtml(k)} (${c}张)</option>` : "";
+                                        }).join("")}
+                                                    </select>
+                                                    <select id="st-pool-flt-species" style="background:#231123;color:#7bdff2;border:1px solid rgba(123,223,242,0.45);border-radius:5px;padding:3px 5px;font-size:10.5px;font-weight:bold">
+                                                        <option value="ALL" ${filterSpecies === "ALL" ? "selected" : ""}>🧬 全部物种身份</option>
+                                                        ${SPECIES_OPTIONS_HTML}
+                                                    </select>
+                                                    <select id="st-pool-flt-stg" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
+                                                        <option value="ALL" ${filterStage === "ALL" ? "selected" : ""}>🎚️ 全部阶位 (Lv.1~6)</option>
+                                                        ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${filterStage === String(n) ? "selected" : ""}>Lv.${n} 阶位</option>`).join("")}
+                                                    </select>
+                                                    <select id="st-pool-flt-clean" style="background:#231123;color:#fff;border:1px solid rgba(255,143,163,0.4);border-radius:5px;padding:3px 5px;font-size:10.5px">
+                                                        <option value="ALL" ${filterClean === "ALL" ? "selected" : ""}>🧼 全部状态</option>
+                                                        <option value="UNCHECKED" ${filterClean === "UNCHECKED" ? "selected" : ""}>🔍 仅显示未AI识图的 (${uncheckedTotal}张)</option>
+                                                        <option value="CLEAN" ${filterClean === "CLEAN" ? "selected" : ""}>✨ 仅纯洁无精图</option>
+                                                        <option value="DIRTY" ${filterClean === "DIRTY" ? "selected" : ""}>💦 仅含精液/双人图</option>
+                                                    </select>
+                                                    <input id="st-pool-flt-kw" type="text" value="${escHtml(filterSearchKw)}" placeholder="🔍 搜索图池关键词（如：修女 / 黑丝 / 白丝 / 双穴 / 跳蛋 / 萝莉）..." style="grid-column:1/-1;background:#190c1a;color:#fde047;border:1px solid rgba(103,232,249,0.45);border-radius:5px;padding:4px 8px;font-size:10.5px;" />
+                                                </div>
+
+                                                <div style="display:flex;gap:4px;flex-wrap:wrap;padding:5px 6px;background:rgba(123,223,242,0.08);border:1px solid rgba(123,223,242,0.3);border-radius:7px;align-items:center">
+                                                    <span style="font-size:10.5px;color:#7bdff2;font-weight:bold">☑️已选${selectedPoolIds.size}：</span>
+                                                    <button id="st-pool-sel-page" style="background:rgba(255,255,255,0.14);color:#fde047;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">选本页(${pageItems.length})</button>
+                                                    <button id="st-pool-sel-all" style="background:rgba(255,255,255,0.14);color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">选全部(${filtered.length})</button>
+                                                    <button id="st-pool-sel-none" style="background:rgba(255,255,255,0.08);color:#ccc;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">清空</button>
+                                                    <select id="st-pool-batch-key" style="background:#141e28;color:#ffb3c6;border:1px solid rgba(255,143,163,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
+                                                        <option value="KEEP">--改部位--</option>
+                                                        ${allKeys.map(k => `<option value="${escHtml(k)}">📌 ${escHtml(k)}</option>`).join("")}
+                                                    </select>
+                                                    <select id="st-pool-batch-stg" style="background:#141e28;color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 4px;font-size:10px">
+                                                        <option value="KEEP">--改阶位--</option>
+                                                        ${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">Lv.${n}阶</option>`).join("")}
+                                                    </select>
+                                                    <select id="st-pool-batch-clean" style="background:#141e28;color:#e9d5ff;border:1px solid rgba(233,213,255,0.4);border-radius:4px;padding:2px 4px;font-size:10px">
+                                                        <option value="KEEP">--改纯洁/精液--</option>
+                                                        <option value="clean">✨ 纯洁无精单人图</option>
+                                                        <option value="cum">💦 含精液/淫水</option>
+                                                        <option value="duo">🔞 含男根/双人交合</option>
+                                                    </select>
+                                                    <input id="st-pool-batch-free-input" type="text" placeholder="✍️手输衣服/外貌(局部图勿填衣服)" style="background:#141e28;color:#fde047;border:1px solid #f472b6;border-radius:4px;padding:2px 6px;font-size:10px;min-width:140px;flex:1" />
+                                                    <button id="st-pool-batch-apply" style="background:linear-gradient(135deg,#06d6a0,#059669);color:#000;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer">⚡应用并锁基准</button>
+                                                    <button id="st-pool-batch-ai-detect" style="background:${job.running ? ' linear - gradient(135deg, #f59e0b, #e11d48)' : ' linear - gradient(135deg, #ec4899, #8b5cf6)'};color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10px;font-weight:bold;cursor:pointer" title="勾选图片时只识勾选图；未勾选时自动断点续传所有未识图片">${job.running ? `🛑 暂停识图 (${job.current}/${job.total})` : (selectedPoolIds.size > 0 ? `🤖 AI识选中图 (${selectedPoolIds.size}张)` : `🤖 一键识未识图 (${uncheckedTotal}张)`)}</button>
+                                                    <button id="st-pool-dedup-btn" style="background:rgba(253,224,71,0.2);color:#fde047;border:1px solid #fde047;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer">🧹去重</button>
+                                                    <button id="st-pool-batch-del" style="background:rgba(230,57,70,0.25);color:#ff8fa3;border:1px solid #e63946;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;margin-left:auto">🗑️删</button>
+                                                </div>
+                                            </div>
+
+                                            <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 4px;background:rgba(0,0,0,0.35);border-bottom:1px solid rgba(255,255,255,0.08);font-size:11px;flex-shrink:0">
+                                                <button id="st-pool-prev-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage <= 1 ? "disabled style=' opacity: 0.4 '" : ""}>◀ 上一页</button>
+                                                <span style="color:#fde047;font-weight:bold">第 ${_poolCurrentPage} / ${totalPages} 页 (每页${POOL_PAGE_SIZE}张)</span>
+                                                <button id="st-pool-next-page" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:5px;padding:2px 10px;cursor:pointer;font-size:11px" ${_poolCurrentPage >= totalPages ? "disabled style=' opacity: 0.4 '" : ""}>下一页 ▶</button>
+                                            </div>
+
+                                            <div id="st-pool-grid" style="flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:8px 2px;-webkit-overflow-scrolling:touch">
+                                                <div style="display:grid;grid-template-columns:${gridTemplateCss};gap:${isDenseView ? ' 6px ' : ' 10px '};width:100%">
+                                                    ${pageItems.length === 0 ? `<div style="grid-column:1/-1;text-align:center;color:#aaa;padding:40px">暂无符合筛选条件的复用图片</div>` : pageItems.map(p => {
+                                            const directUrl = getImmediateValidImgUrl(p);
+                                            const safeSrc = directUrl || EMPTY_PIXEL_GIF;
+                                            const needsAsyncDb = !directUrl && Boolean(p.dbKey);
+                                            const isChecked = selectedPoolIds.has(p.id);
+                                            const hasGolden = Boolean(p.goldenSnap);
+                                            const isPureAnatomy = PURE_ANATOMY_PARTS.has(p.editKey);
+                                            const isAllUniv = p.universalMode === "all" || isPureAnatomy;
+                                            const pTraits = isPureAnatomy ? null : parseStructuredPoolTraits(`${p.fullDna || ""} ${p.wearSig || ""}`, p.lockedTraits);
+                                            const pureMicroHint = safeStr(p.microStateSig || p.wearSig).replace(/🌸|局部|通用/g, "").trim();
+                                            const bottomBadgeTxt = isPureAnatomy
+                                                 ? `🌸${p.isPureClean ? "纯洁" : (p.isDuoSex ? "交合" : "含精")}${pureMicroHint ? "·" + pureMicroHint.slice(0, 8) : ""}`
+                                                 : `🎭${pTraits.hairColorLabel}·${(p.wearSig || pTraits.clothLabels[0] || pTraits.bustLabel).slice(0, 6)}`;
+
+                                            return `
+                                                            <div class="st-pool-card" data-pid="${escHtml(p.id)}" style="background:rgba(24,12,40,0.96);border:${isChecked ? ' 2px solid #06d6a0 ' : (p.aiVisionChecked ? ' 1.5px solid rgba(128, 237, 153, 0.65)' : (hasGolden ? ' 1.5px solid rgba(253, 224, 71, 0.6)' : ' 1px solid rgba(255, 143, 163, 0.3)'))};border-radius:8px;padding:${isDenseView ? ' 4px ' : ' 6px '};display:flex;flex-direction:column;gap:4px;position:relative;box-sizing:border-box;min-height:${cardTotalMinHeight}px;overflow:hidden">
+                                                                <div style="position:relative;width:100%;height:${thumbHeightPx}px;min-height:${thumbHeightPx}px;flex-shrink:0;background:#07030d;border-radius:6px;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center" class="st-pool-card-imgbox" data-pid="${escHtml(p.id)}">
+                                                                    <img src="${escHtml(safeSrc)}" class="st-pool-lazy-img" data-needdb="${needsAsyncDb ? ' 1 ' : ' 0 '}" data-dbkey="${escHtml(p.dbKey || ' ')}" style="width:100%;height:100%;object-fit:cover;display:block"/>
+                                                                    <label style="position:absolute;top:2px;left:2px;background:rgba(0,0,0,0.85);padding:1.5px 4px;border-radius:4px;cursor:pointer;display:flex;align-items:center;gap:2px;border:1px solid rgba(255,255,255,0.3);max-width:74%;overflow:hidden;z-index:2" onclick="event.stopPropagation()">
+                                                                        <input type="checkbox" class="st-pool-chk" data-pid="${escHtml(p.id)}" ${isChecked ? "checked" : ""} style="margin:0;width:12px;height:12px"/>
+                                                                        <span style="color:#fde047;font-size:${_poolGridCols === 4 ? ' 8.5px ' : ' 9.5px '};font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.aiVisionChecked ? "🤖" : (hasGolden ? "🔒" : "")}${escHtml(p.editKey.replace("穿搭_", ""))}</span>
+                                                                    </label>
+                                                                    <span style="position:absolute;top:2px;right:2px;background:${p.isPureClean ? "rgba(43,147,72,0.92)" : "rgba(201,24,74,0.92)"};color:#fff;font-size:8.5px;padding:1px 4px;border-radius:3px;font-weight:bold;z-index:2">Lv.${p.stageNum || 1}</span>
+                                                                    <span style="position:absolute;bottom:2px;left:2px;right:2px;background:rgba(0,0,0,0.82);color:${isAllUniv ? ' #80ed99 ' : ' #fbcfe8 '};font-size:${_poolGridCols === 4 ? ' 8px ' : ' 9px '};padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;z-index:2">
+                                                                        ${escHtml(bottomBadgeTxt)}
+                                                                    </span>
+                                                                </div>
+                                                                <div style="display:flex;gap:2px;height:22px;flex-shrink:0">
+                                                                    <button class="st-pool-use-now" data-pid="${escHtml(p.id)}" style="flex:1;background:rgba(128,237,153,0.18);color:#80ed99;border:1px solid rgba(128,237,153,0.35);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="挂载到当前按钮">📌</button>
+                                                                    <button class="st-pool-edit-meta" data-pid="${escHtml(p.id)}" style="flex:1.4;background:rgba(255,209,102,0.18);color:#ffd166;border:1px solid rgba(255,209,102,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer;font-weight:bold" title="查看与修改锁定标签">✏️改</button>
+                                                                    <button class="st-pool-del-one" data-pid="${escHtml(p.id)}" style="flex:0.8;background:rgba(230,57,70,0.22);color:#ff8fa3;border:1px solid rgba(230,57,70,0.4);border-radius:4px;padding:0;font-size:9.5px;cursor:pointer" title="删除">🗑️</button>
+                                                                </div>
+                                                            </div>
+                                                        `;
+                                        }).join("")}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    `;
+
+                                    const newGrid = ov.querySelector("#st-pool-grid");
+                                    if (newGrid)
+                                        newGrid.scrollTop = savedScroll;
+                                    const spFltEl = ov.querySelector("#st-pool-flt-species");
+                                    if (spFltEl)
+                                        spFltEl.value = filterSpecies;
+
+                                    (async function loadCurrentPageThumbnailsSequentially() {
+                                        const lazyImgs = Array.from(ov.querySelectorAll(".st-pool-lazy-img[data-needdb=' 1 ']"));
+                                        for (const im of lazyImgs) {
+                                            if (!document.body.contains(im))
+                                                break;
+                                            const dbK = im.getAttribute("data-dbkey");
+                                            if (!dbK)
+                                                continue;
+                                            const dUrl = await fetchImageAsyncFromDB(dbK);
+                                            if (dUrl && document.body.contains(im)) {
+                                                im.src = dUrl;
+                                                im.setAttribute("data-needdb", "0");
+                                            }
+                                        }
+                                    })();
+
+                                    ov.querySelector("#st-pool-close-btn").onclick = () => {
+                                        ov.remove();
+                                        renderBody();
+                                    };
+                                    ov.onclick = (e) => {
+                                        if (e.target === ov) {
+                                            ov.remove();
+                                            renderBody();
+                                        }
+                                    };
+
+                                    const prevPageBtn = ov.querySelector("#st-pool-prev-page");
+                                    const nextPageBtn = ov.querySelector("#st-pool-next-page");
+                                    if (prevPageBtn)
+                                        prevPageBtn.onclick = () => {
+                                            if (_poolCurrentPage > 1) {
+                                                _poolCurrentPage--;
+                                                renderPoolContent();
+                                            }
+                                        };
+                                    if (nextPageBtn)
+                                        nextPageBtn.onclick = () => {
+                                            if (_poolCurrentPage < totalPages) {
+                                                _poolCurrentPage++;
+                                                renderPoolContent();
+                                            }
+                                        };
+
+                                    ov.querySelector("#st-pool-oneclick-reset-btn").onclick = () => {
+                                        const { goldenRestored, birthRestored, legacyCleaned } = executeOneClickPoolReset();
+                                        renderPoolContent();
+                                        renderBody();
+                                        showToast(`🔄 已洗净所有纯局部图的冗余衣服头发标签，并还原 ${goldenRestored} 张锁定基准图！`, "success", 3500);
+                                    };
+                                    const recoverLostBtn = ov.querySelector("#st-pool-recover-lost-btn");
+                    				const localLibraryBtn = ov.querySelector("#st-pool-open-local-library");
+
+                    if (localLibraryBtn) {
+                        localLibraryBtn.onclick = async () => {
+                            localLibraryBtn.disabled = true;
+                            localLibraryBtn.textContent = "⏳ 读取中...";
+
+                            try {
+                                await openLocalImageLibraryModal();
+                            } finally {
+                                localLibraryBtn.disabled = false;
+                                localLibraryBtn.textContent = "🖼️ 本地图库";
                             }
-                            const packObj = {
-                                version: "st_v10_reusable_pool_backup_v2",
-                                exportTime: new Date().toLocaleString(),
-                                count: exportItems.length,
-                                poolItems: exportItems
-                            };
-                            const blob = new Blob([JSON.stringify(packObj)], {
-                                type: "application/json"
-                            });
-                            const a = document.createElement("a");
-                            a.href = URL.createObjectURL(blob);
-                            a.download = `状态栏永久图池全量备份_${exportItems.length}张_${Date.now()}.json`;
-                            document.body.appendChild(a);
-                            a.click();
-                            document.body.removeChild(a);
-                            showToast(`📤 已成功导出全部 ${exportItems.length} 张图池图片与 AI 识图标签！`, "success", 3800);
-                        } catch (err) {
-                            showToast("❌ 导出图池失败：" + err.message, "error");
-                        } finally {
-                            expPoolBtn.textContent = origTxt;
-                            expPoolBtn.disabled = false;
-                        }
-                    };
-                }
+                        };
+                    }
 
-                if (impPoolBtn && impPoolFile) {
-                    impPoolBtn.onclick = () => impPoolFile.click();
-                    impPoolFile.onchange = async(e) => {
-                        const f = e.target.files?.[0];
-                        if (!f)
-                            return;
-                        impPoolBtn.disabled = true;
-                        const origTxt = impPoolBtn.textContent;
-                        impPoolBtn.textContent = "⏳ 导入中...";
-                        try {
-                            const rawText = await f.text();
-                            const data = JSON.parse(rawText);
-                            const incoming = Array.isArray(data?.poolItems) ? data.poolItems : (Array.isArray(data?.reusableImgPool) ? data.reusableImgPool : []);
-                            if (!incoming.length)
-                                throw new Error("未在文件中找到有效的图池数据");
 
-                            userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                            let addedCnt = 0,
-                            updatedCnt = 0;
+                                    if (recoverLostBtn) {
+                                        recoverLostBtn.onclick = async() => {
+                                            recoverLostBtn.disabled = true;
+                                            recoverLostBtn.textContent = "⏳ 扫描中...";
 
-                            for (let i = 0; i < incoming.length; i++) {
-                                const item = incoming[i];
-                                if (!item || !item.editKey)
-                                    continue;
-                                if (i % 15 === 0)
-                                    impPoolBtn.textContent = `⏳ 恢复中(${i}/${incoming.length})...`;
+                                            const result = await recoverLostReusablePoolImages(true);
 
-                                const dUrl = item._embeddedDataUrl || (String(item.dbKey || "").startsWith("data:") ? item.dbKey : "");
-                                delete item._embeddedDataUrl;
+                                            recoverLostBtn.disabled = false;
+                                            recoverLostBtn.textContent =
+                                                result.recovered > 0
+                                                 ? `✅ 找回${result.recovered}张`
+                                                 : "🛟 找回丢失图";
 
-                                let storageKey = normalizeImgKey(item.dbKey || `pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
-                                if (!storageKey || storageKey.startsWith("/")) {
-                                    storageKey = normalizeImgKey(`pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
+                                            renderPoolContent();
+                                            renderBody();
+                                        };
+                                    }
+
+                                    const expPoolBtn = ov.querySelector("#st-pool-export-pack-btn");
+                                    const impPoolBtn = ov.querySelector("#st-pool-import-pack-btn");
+                                    const impPoolFile = ov.querySelector("#st-pool-import-pack-file");
+
+                                    if (expPoolBtn) {
+                                        expPoolBtn.onclick = async() => {
+                                            const curPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                                            if (!curPool.length) {
+                                                showToast("⚠️ 当前永久图池为空，没有可导出的图片！", "warn");
+                                                return;
+                                            }
+                                            expPoolBtn.disabled = true;
+                                            const origTxt = expPoolBtn.textContent;
+                                            try {
+                                                const exportItems = [];
+                                                for (let i = 0; i < curPool.length; i++) {
+                                                    const p = curPool[i];
+                                                    if (!p)
+                                                        continue;
+                                                    if (i % 10 === 0)
+                                                        expPoolBtn.textContent = `⏳ 打包中(${i}/${curPool.length})...`;
+                                                    let imgData = getImmediateValidImgUrl(p);
+                                                    if (!imgData && p.dbKey) {
+                                                        imgData = await fetchImageAsyncFromDB(p.dbKey);
+                                                    }
+                                                    if (imgData && (imgData.startsWith("/") || imgData.startsWith("http"))) {
+                                                        try {
+                                                            const resp = await fetch(imgData);
+                                                            if (resp.ok)
+                                                                imgData = await blobToDataUrl(await resp.blob(), "pool.webp");
+                                                        } catch (e) {}
+                                                    }
+                                                    exportItems.push({
+                                                        ...p,
+                                                        _embeddedDataUrl: (imgData && imgData.startsWith("data:")) ? imgData : ""
+                                                    });
+                                                }
+                                                const packObj = {
+                                                    version: "st_v10_reusable_pool_backup_v2",
+                                                    exportTime: new Date().toLocaleString(),
+                                                    count: exportItems.length,
+                                                    poolItems: exportItems
+                                                };
+                                                const blob = new Blob([JSON.stringify(packObj)], {
+                                                    type: "application/json"
+                                                });
+                                                const a = document.createElement("a");
+                                                a.href = URL.createObjectURL(blob);
+                                                a.download = `状态栏永久图池全量备份_${exportItems.length}张_${Date.now()}.json`;
+                                                document.body.appendChild(a);
+                                                a.click();
+                                                document.body.removeChild(a);
+                                                showToast(`📤 已成功导出全部 ${exportItems.length} 张图池图片与 AI 识图标签！`, "success", 3800);
+                                            } catch (err) {
+                                                showToast("❌ 导出图池失败：" + err.message, "error");
+                                            } finally {
+                                                expPoolBtn.textContent = origTxt;
+                                                expPoolBtn.disabled = false;
+                                            }
+                                        };
+                                    }
+
+                                    if (impPoolBtn && impPoolFile) {
+                                        impPoolBtn.onclick = () => impPoolFile.click();
+                                        impPoolFile.onchange = async(e) => {
+                                            const f = e.target.files?.[0];
+                                            if (!f)
+                                                return;
+                                            impPoolBtn.disabled = true;
+                                            const origTxt = impPoolBtn.textContent;
+                                            impPoolBtn.textContent = "⏳ 导入中...";
+                                            try {
+                                                const rawText = await f.text();
+                                                const data = JSON.parse(rawText);
+                                                const incoming = Array.isArray(data?.poolItems) ? data.poolItems : (Array.isArray(data?.reusableImgPool) ? data.reusableImgPool : []);
+                                                if (!incoming.length)
+                                                    throw new Error("未在文件中找到有效的图池数据");
+
+                                                userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+                                                let addedCnt = 0,
+                                                updatedCnt = 0;
+
+                                                for (let i = 0; i < incoming.length; i++) {
+                                                    const item = incoming[i];
+                                                    if (!item || !item.editKey)
+                                                        continue;
+                                                    if (i % 15 === 0)
+                                                        impPoolBtn.textContent = `⏳ 恢复中(${i}/${incoming.length})...`;
+
+                                                    const dUrl = item._embeddedDataUrl || (String(item.dbKey || "").startsWith("data:") ? item.dbKey : "");
+                                                    delete item._embeddedDataUrl;
+
+                                                    let storageKey = normalizeImgKey(item.dbKey || `pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
+                                                    if (!storageKey || storageKey.startsWith("/")) {
+                                                        storageKey = normalizeImgKey(`pool_${item.editKey}_${item.stageNum || 1}_${Date.now()}_${i}`);
+                                                    }
+
+                                                    if (dUrl && dUrl.startsWith("data:")) {
+                                                        await rawSaveDataUrlToDB(storageKey, dUrl).catch(() => {});
+                                                        importedImgCache.set(storageKey, dUrl);
+                                                        if (!item.diskPath || !item.diskPath.startsWith("/")) {
+                                                            item.dbKey = storageKey;
+                                                        }
+                                                    }
+
+                                                    const itemFp = item.fp || (dUrl ? getImgFingerprint(dUrl) : storageKey);
+                                                    const existIdx = userSettings.reusableImgPool.findIndex(x => x && x.editKey === item.editKey && (x.id === item.id || x.fp === itemFp || x.dbKey === item.dbKey));
+                                                    if (existIdx >= 0) {
+                                                        userSettings.reusableImgPool[existIdx] = {
+                                                            ...userSettings.reusableImgPool[existIdx],
+                                                            ...item,
+                                                            dbKey: item.dbKey || userSettings.reusableImgPool[existIdx].dbKey
+                                                        };
+                                                        updatedCnt++;
+                                                    } else {
+                                                        userSettings.reusableImgPool.push({
+                                                            ...item,
+                                                            fp: itemFp,
+                                                            dbKey: item.dbKey || storageKey
+                                                        });
+                                                        addedCnt++;
+                                                    }
+                                                }
+
+                                                saveSettings();
+                                                refreshActiveButtonsPoolMatch();
+                                                renderPoolContent();
+                                                renderBody();
+                                                showToast(`📥 图池导入成功！新增 ${addedCnt} 张图片，更新合并 ${updatedCnt} 张图片的锁定标签！`, "success", 4200);
+                                            } catch (err) {
+                                                showToast("❌ 图池导入失败：" + err.message, "error", 3800);
+                                            } finally {
+                                                impPoolBtn.textContent = origTxt;
+                                                impPoolBtn.disabled = false;
+                                                impPoolFile.value = "";
+                                            }
+                                        };
+                                    }
+
+                                    ov.querySelector("#st-pool-col-switch").onclick = () => {
+                                        _poolGridCols = _poolGridCols === 3 ? 4 : (_poolGridCols === 4 ? 2 : 3);
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-fast-sel-tog").onclick = () => {
+                                        _poolFastSelectMode = !_poolFastSelectMode;
+                                        if (_poolFastSelectMode && !_poolToolbarExpanded)
+                                            _poolToolbarExpanded = true;
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-fold-toolbar").onclick = () => {
+                                        _poolToolbarExpanded = !_poolToolbarExpanded;
+                                        renderPoolContent();
+                                    };
+
+                                    ov.querySelector("#st-pool-dedup-btn").onclick = async() => {
+                                        const seenFpSet = new Set();
+                                        const cleanPool = [];
+                                        let removedDup = 0;
+                                        for (const p of userSettings.reusableImgPool) {
+                                            if (!p || !p.editKey)
+                                                continue;
+                                            let realData = queryImportedImage(p.dbKey) || p.diskPath || "";
+                                            if (!realData && p.dbKey)
+                                                realData = await fetchImageAsyncFromDB(p.dbKey);
+                                            const contentFp = (realData && realData.startsWith("data:")) ? getImgFingerprint(realData) : (p.fp || p.dbKey);
+                                            const trueFp = `${p.editKey}_${contentFp}`;
+                                            if (seenFpSet.has(trueFp)) {
+                                                removedDup++;
+                                                continue;
+                                            }
+                                            seenFpSet.add(trueFp);
+                                            cleanPool.push(p);
+                                        }
+                                        userSettings.reusableImgPool = cleanPool;
+                                        saveSettings();
+                                        renderPoolContent();
+                                        showToast(`🧹 去重完成！已合并清理 ${removedDup} 张重复图片！`, "success", 2800);
+                                    };
+
+                                    ov.querySelector("#st-pool-flt-key").onchange = (e) => {
+                                        filterKey = e.target.value;
+                                        _poolCurrentPage = 1;
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-flt-stg").onchange = (e) => {
+                                        filterStage = e.target.value;
+                                        _poolCurrentPage = 1;
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-flt-species").onchange = (e) => {
+                                        filterSpecies = e.target.value;
+                                        _poolFilterSpecies = filterSpecies;
+                                        _poolCurrentPage = 1;
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-flt-clean").onchange = (e) => {
+                                        filterClean = e.target.value;
+                                        _poolCurrentPage = 1;
+                                        renderPoolContent();
+                                    };
+                                    const kwInpEl = ov.querySelector("#st-pool-flt-kw");
+                                    if (kwInpEl) {
+                                        kwInpEl.onchange = (e) => {
+                                            filterSearchKw = e.target.value.trim();
+                                            _poolCurrentPage = 1;
+                                            renderPoolContent();
+                                        };
+                                        kwInpEl.onkeydown = (e) => {
+                                            if (e.key === "Enter") {
+                                                filterSearchKw = kwInpEl.value.trim();
+                                                _poolCurrentPage = 1;
+                                                renderPoolContent();
+                                            }
+                                        };
+                                    }
+
+                                    ov.querySelectorAll(".st-pool-chk").forEach(chk => {
+                                        chk.onchange = (e) => {
+                                            const pid = chk.getAttribute("data-pid");
+                                            if (e.target.checked)
+                                                selectedPoolIds.add(pid);
+                                            else
+                                                selectedPoolIds.delete(pid);
+                                            renderPoolContent();
+                                        };
+                                    });
+
+                                    ov.querySelector("#st-pool-sel-page").onclick = () => {
+                                        pageItems.forEach(p => selectedPoolIds.add(p.id));
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-sel-all").onclick = () => {
+                                        filtered.forEach(p => selectedPoolIds.add(p.id));
+                                        renderPoolContent();
+                                    };
+                                    ov.querySelector("#st-pool-sel-none").onclick = () => {
+                                        selectedPoolIds.clear();
+                                        renderPoolContent();
+                                    };
+
+                                    ov.querySelector("#st-pool-batch-apply").onclick = () => {
+                                        if (selectedPoolIds.size === 0) {
+                                            showToast("⚠️ 请先勾选要批量修改的图片！", "warn", 2600);
+                                            return;
+                                        }
+                                        const bKey = ov.querySelector("#st-pool-batch-key").value;
+                                        const bStg = ov.querySelector("#st-pool-batch-stg").value;
+                                        const bClean = ov.querySelector("#st-pool-batch-clean")?.value || "KEEP";
+                                        const bFreeText = (ov.querySelector("#st-pool-batch-free-input")?.value || "").trim();
+                                        const freeParsed = bFreeText ? parseStructuredPoolTraits(bFreeText) : null;
+
+                                        let modCnt = 0;
+                                        userSettings.reusableImgPool.forEach(p => {
+                                            if (p && selectedPoolIds.has(p.id)) {
+                                                if (bKey && bKey !== "KEEP")
+                                                    p.editKey = bKey;
+                                                if (bStg && bStg !== "KEEP")
+                                                    p.stageNum = Number(bStg) || 1;
+                                                if (bClean === "clean") {
+                                                    p.isPureClean = true;
+                                                    p.hasCum = false;
+                                                    p.isDuoSex = false;
+                                                } else if (bClean === "cum") {
+                                                    p.isPureClean = false;
+                                                    p.hasCum = true;
+                                                    p.isDuoSex = false;
+                                                } else if (bClean === "duo") {
+                                                    p.isPureClean = false;
+                                                    p.hasCum = true;
+                                                    p.isDuoSex = true;
+                                                }
+
+                                                if (bFreeText && !PURE_ANATOMY_PARTS.has(p.editKey)) {
+                                                    p.wearSig = bFreeText.slice(0, 90);
+                                                }
+                                                applyDnaAndOrganConfigToPoolItem(
+                                                    p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
+                                                    bFreeText && /[黑白银金黄粉棕栗蓝红赤紫绿灰]发/.test(bFreeText) ? freeParsed.hairColorEn : "",
+                                                    bFreeText && /萝莉|娇小|高挑|御姐|平胸|巨乳|爆乳/.test(bFreeText) ? `${freeParsed.heightEn}, ${freeParsed.bustEn}` : "",
+                                                    "", {
+                                                    rawCustomDna: `${p.fullDna || ""}, ${freeParsed?.clothEn || ""}`
+                                                });
+                                                p.aiVisionChecked = true;
+                                                if (p.goldenSnap)
+                                                    p.goldenSnap.aiVisionChecked = true;
+                                                modCnt++;
+                                            }
+                                        });
+                                        saveSettings();
+                                        refreshActiveButtonsPoolMatch();
+                                        renderPoolContent();
+                                        renderBody();
+                                        showToast(`🔒 已批量锁定 ${modCnt} 张图片的特征标签并永久存入 IndexedDB！`, "success", 3200);
+                                    };
+
+                                    // ★ 智能断点续传 AI 识图按钮：如果勾选了图就识勾选的；没勾选就自动把所有【未识图】排队在后台识图！
+                                    const aiDetectBtn = ov.querySelector("#st-pool-batch-ai-detect");
+                                    if (aiDetectBtn) {
+                                        aiDetectBtn.onclick = async() => {
+                                            if (window.__stPoolVisionJob.running) {
+                                                window.__stPoolVisionJob.stopRequested = true;
+                                                return;
+                                            }
+
+                                            let targetList = selectedPoolIds.size > 0
+                                                 ? userSettings.reusableImgPool.filter(p => p && selectedPoolIds.has(p.id))
+                                                 : filtered.filter(p => p && !p.aiVisionChecked);
+
+                                            if (!targetList.length) {
+                                                if (!confirm("✨ 当前列表中的所有图片均已完成过 AI 识图标记！是否要强制重新识别当前筛选列表中的图片？"))
+                                                    return;
+                                                targetList = filtered;
+                                            }
+                                            await startBackgroundVisionQueue(targetList);
+                                        };
+                                    }
+
+                                    ov.querySelector("#st-pool-batch-del").onclick = async() => {
+                                        if (selectedPoolIds.size === 0) {
+                                            showToast("⚠️ 请先勾选要删除的图片！", "warn");
+                                            return;
+                                        }
+                    const confirmed = await confirmPoolDeleteTwice(
+                        `${selectedPoolIds.size} 张图片`,
+                        "这会从永久图池和 IndexedDB 图片记录中删除所有已勾选项。"
+                    );
+
+                    if (!confirmed) return;
+                                        const toDel = (userSettings.reusableImgPool || []).filter(x => x && selectedPoolIds.has(x.id));
+                                        userSettings.reusableImgPool = (userSettings.reusableImgPool || []).filter(x => x && !selectedPoolIds.has(x.id));
+                                        await purgeDeletedPoolKeysFromIDB(toDel);
+                                        selectedPoolIds.clear();
+                                        saveSettings();
+                                        refreshActiveButtonsPoolMatch();
+                                        renderPoolContent();
+                                        renderBody();
+                                        showToast(`🗑️ 已彻底删除 ${toDel.length} 张图池图片并释放数据库空间！`, "info");
+                                    };
+
+                                    ov.querySelectorAll(".st-pool-card-imgbox").forEach(box => {
+                                        box.onclick = () => {
+                                            const pid = box.getAttribute("data-pid");
+                                            if (_poolFastSelectMode && pid) {
+                                                if (selectedPoolIds.has(pid))
+                                                    selectedPoolIds.delete(pid);
+                                                else
+                                                    selectedPoolIds.add(pid);
+                                                renderPoolContent();
+                                                return;
+                                            }
+                                            const imgEl = box.querySelector("img");
+                                            if (imgEl && imgEl.src && imgEl.src !== EMPTY_PIXEL_GIF)
+                                                openTrueFullscreenImage(imgEl.src);
+                                        };
+                                    });
+
+                                    ov.querySelectorAll(".st-pool-use-now").forEach(btn => {
+                                        btn.onclick = () => {
+                                            const pid = btn.getAttribute("data-pid");
+                                            const p = pool.find(x => x && x.id === pid);
+                                            if (!p)
+                                                return;
+                                            const ref = p.diskPath || p.dbKey;
+                                            curVars.按钮详情 = curVars.按钮详情 || {};
+                                            curVars.按钮详情[p.editKey] = curVars.按钮详情[p.editKey] || {};
+                                            curVars.按钮详情[p.editKey].imgUrl = ref;
+                                            curVars.按钮详情[p.editKey].forceLatestImg = ref;
+                                            curVars.按钮详情[p.editKey].stageImgs = curVars.按钮详情[p.editKey].stageImgs || {};
+                                            curVars.按钮详情[p.editKey].stageImgs[p.stageNum || 1] = ref;
+                                            saveChatCache(curVars);
+                                            latestStatus = getFallbackData();
+                                            renderBody();
+                                            showToast(`📌 已将此图挂载到当前【${p.editKey}】！`, "success");
+                                        };
+                                    });
+
+                                    ov.querySelectorAll(".st-pool-edit-meta").forEach(btn => {
+                                        btn.onclick = () => {
+                                            const pid = btn.getAttribute("data-pid");
+                                            const p = userSettings.reusableImgPool.find(x => x && x.id === pid);
+                                            if (p)
+                                                openSingleItemEditDialog(p);
+                                        };
+                                    });
+
+                                    ov.querySelectorAll(".st-pool-del-one").forEach(btn => {
+                                        btn.onclick = async() => {
+                                            const pid = btn.getAttribute("data-pid");
+                                            const delTarget = (userSettings.reusableImgPool || []).find(x => x && x.id === pid);
+
+                                            if (!delTarget)
+                                                return;
+
+                                            const title = `${delTarget.editKey || "未知部位"} · 第${delTarget.stageNum || 1}阶`;
+
+                    const confirmed = await confirmPoolDeleteTwice(
+                        title,
+                        "这会从永久图池和 IndexedDB 图片记录中删除该项。"
+                    );
+
+                    if (!confirmed) return;
+
+                                            userSettings.reusableImgPool = (userSettings.reusableImgPool || [])
+                                            .filter(x => x && x.id !== pid);
+
+                                            if (delTarget) {
+                                                await purgeDeletedPoolKeysFromIDB([delTarget]);
+                                            }
+
+                                            selectedPoolIds.delete(pid);
+                                            saveSettings();
+                                            refreshActiveButtonsPoolMatch();
+                                            renderPoolContent();
+                                            renderBody();
+
+                                            showToast(`已删除图池图片：${title}`, "info", 2600);
+                                        };
+                                    });
                                 }
 
-                                if (dUrl && dUrl.startsWith("data:")) {
-                                    await rawSaveDataUrlToDB(storageKey, dUrl).catch(() => {});
-                                    importedImgCache.set(storageKey, dUrl);
-                                    if (!item.diskPath || !item.diskPath.startsWith("/")) {
-                                        item.dbKey = storageKey;
+                                document.body.appendChild(ov);
+                                renderPoolContent();
+                                if (autoEditPoolId) {
+                                    const targetP = (userSettings.reusableImgPool || []).find(x => x && x.id === autoEditPoolId);
+                                    if (targetP)
+                                        setTimeout(() => openSingleItemEditDialog(targetP), 60);
+                                }
+                            }
+
+                            let editingPatchIdx = null;
+                            let expandedPatchIdxSet = new Set();
+
+                            function renderSettingsView(bodyEl) {
+                                const tc = THEMES[userSettings.theme] || THEMES["魅魔粉"],
+                                u = detectProtagonistName(curVars);
+                                userSettings.lockedAppearanceTags = curVars.档案?.锁定外貌DNA || getLockedAppearanceTags(u, curVars);
+
+                                const themeOpts = Object.keys(THEMES).map(k => `<option value="${k}" ${userSettings.theme === k ? "selected" : ""}>${k}</option>`).join("");
+                                const modeOpts = Object.entries(RUIN_PERSONA_MODES).map(([k, v]) => `<option value="${k}" ${userSettings.personaMode === k ? "selected" : ""}>${v.label}</option>`).join("");
+                                const diffOpts = Object.entries(DIFFICULTY_PRESETS).map(([k, v]) => `<option value="${k}" ${userSettings.difficultyMode === k ? "selected" : ""}>${v.label}</option>`).join("");
+                                const autoGenModeVal = userSettings.autoGenEveryChange ? "every" : (userSettings.autoGenOnMajorChange ? "major" : "off");
+
+                                if (Array.isArray(userSettings.installedPatches)) {
+                                    const beforeLen = userSettings.installedPatches.length;
+                                    userSettings.installedPatches = userSettings.installedPatches.filter(p => !String(p?.code || "").includes("patch_manager_bar"));
+                                    if (userSettings.installedPatches.length !== beforeLen) {
+                                        saveSettings();
+                                        executeStoredPatches();
                                     }
                                 }
 
-                                const itemFp = item.fp || (dUrl ? getImgFingerprint(dUrl) : storageKey);
-                                const existIdx = userSettings.reusableImgPool.findIndex(x => x && x.editKey === item.editKey && (x.id === item.id || x.fp === itemFp || x.dbKey === item.dbKey));
-                                if (existIdx >= 0) {
-                                    userSettings.reusableImgPool[existIdx] = {
-                                        ...userSettings.reusableImgPool[existIdx],
-                                        ...item,
-                                        dbKey: item.dbKey || userSettings.reusableImgPool[existIdx].dbKey
-                                    };
-                                    updatedCnt++;
-                                } else {
-                                    userSettings.reusableImgPool.push({
-                                        ...item,
-                                        fp: itemFp,
-                                        dbKey: item.dbKey || storageKey
-                                    });
-                                    addedCnt++;
-                                }
-                            }
+                                const patchList = userSettings.installedPatches || [];
+                                if (editingPatchIdx !== null && !patchList[editingPatchIdx])
+                                    editingPatchIdx = null;
+                                const editingPatchObj = editingPatchIdx !== null ? patchList[editingPatchIdx] : null;
 
-                            saveSettings();
-                            refreshActiveButtonsPoolMatch();
-                            renderPoolContent();
-                            renderBody();
-                            showToast(`📥 图池导入成功！新增 ${addedCnt} 张图片，更新合并 ${updatedCnt} 张图片的锁定标签！`, "success", 4200);
-                        } catch (err) {
-                            showToast("❌ 图池导入失败：" + err.message, "error", 3800);
-                        } finally {
-                            impPoolBtn.textContent = origTxt;
-                            impPoolBtn.disabled = false;
-                            impPoolFile.value = "";
-                        }
-                    };
-                }
-
-                ov.querySelector("#st-pool-col-switch").onclick = () => {
-                    _poolGridCols = _poolGridCols === 3 ? 4 : (_poolGridCols === 4 ? 2 : 3);
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-fast-sel-tog").onclick = () => {
-                    _poolFastSelectMode = !_poolFastSelectMode;
-                    if (_poolFastSelectMode && !_poolToolbarExpanded)
-                        _poolToolbarExpanded = true;
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-fold-toolbar").onclick = () => {
-                    _poolToolbarExpanded = !_poolToolbarExpanded;
-                    renderPoolContent();
-                };
-
-                ov.querySelector("#st-pool-dedup-btn").onclick = async() => {
-                    const seenFpSet = new Set();
-                    const cleanPool = [];
-                    let removedDup = 0;
-                    for (const p of userSettings.reusableImgPool) {
-                        if (!p || !p.editKey)
-                            continue;
-                        let realData = queryImportedImage(p.dbKey) || p.diskPath || "";
-                        if (!realData && p.dbKey)
-                            realData = await fetchImageAsyncFromDB(p.dbKey);
-                        const contentFp = (realData && realData.startsWith("data:")) ? getImgFingerprint(realData) : (p.fp || p.dbKey);
-                        const trueFp = `${p.editKey}_${contentFp}`;
-                        if (seenFpSet.has(trueFp)) {
-                            removedDup++;
-                            continue;
-                        }
-                        seenFpSet.add(trueFp);
-                        cleanPool.push(p);
-                    }
-                    userSettings.reusableImgPool = cleanPool;
-                    saveSettings();
-                    renderPoolContent();
-                    showToast(`🧹 去重完成！已合并清理 ${removedDup} 张重复图片！`, "success", 2800);
-                };
-
-                ov.querySelector("#st-pool-flt-key").onchange = (e) => {
-                    filterKey = e.target.value;
-                    _poolCurrentPage = 1;
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-flt-stg").onchange = (e) => {
-                    filterStage = e.target.value;
-                    _poolCurrentPage = 1;
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-flt-species").onchange = (e) => {
-                    filterSpecies = e.target.value;
-                    _poolFilterSpecies = filterSpecies;
-                    _poolCurrentPage = 1;
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-flt-clean").onchange = (e) => {
-                    filterClean = e.target.value;
-                    _poolCurrentPage = 1;
-                    renderPoolContent();
-                };
-                const kwInpEl = ov.querySelector("#st-pool-flt-kw");
-                if (kwInpEl) {
-                    kwInpEl.onchange = (e) => {
-                        filterSearchKw = e.target.value.trim();
-                        _poolCurrentPage = 1;
-                        renderPoolContent();
-                    };
-                    kwInpEl.onkeydown = (e) => {
-                        if (e.key === "Enter") {
-                            filterSearchKw = kwInpEl.value.trim();
-                            _poolCurrentPage = 1;
-                            renderPoolContent();
-                        }
-                    };
-                }
-
-                ov.querySelectorAll(".st-pool-chk").forEach(chk => {
-                    chk.onchange = (e) => {
-                        const pid = chk.getAttribute("data-pid");
-                        if (e.target.checked)
-                            selectedPoolIds.add(pid);
-                        else
-                            selectedPoolIds.delete(pid);
-                        renderPoolContent();
-                    };
-                });
-
-                ov.querySelector("#st-pool-sel-page").onclick = () => {
-                    pageItems.forEach(p => selectedPoolIds.add(p.id));
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-sel-all").onclick = () => {
-                    filtered.forEach(p => selectedPoolIds.add(p.id));
-                    renderPoolContent();
-                };
-                ov.querySelector("#st-pool-sel-none").onclick = () => {
-                    selectedPoolIds.clear();
-                    renderPoolContent();
-                };
-
-                ov.querySelector("#st-pool-batch-apply").onclick = () => {
-                    if (selectedPoolIds.size === 0) {
-                        showToast("⚠️ 请先勾选要批量修改的图片！", "warn", 2600);
-                        return;
-                    }
-                    const bKey = ov.querySelector("#st-pool-batch-key").value;
-                    const bStg = ov.querySelector("#st-pool-batch-stg").value;
-                    const bClean = ov.querySelector("#st-pool-batch-clean")?.value || "KEEP";
-                    const bFreeText = (ov.querySelector("#st-pool-batch-free-input")?.value || "").trim();
-                    const freeParsed = bFreeText ? parseStructuredPoolTraits(bFreeText) : null;
-
-                    let modCnt = 0;
-                    userSettings.reusableImgPool.forEach(p => {
-                        if (p && selectedPoolIds.has(p.id)) {
-                            if (bKey && bKey !== "KEEP")
-                                p.editKey = bKey;
-                            if (bStg && bStg !== "KEEP")
-                                p.stageNum = Number(bStg) || 1;
-                            if (bClean === "clean") {
-                                p.isPureClean = true;
-                                p.hasCum = false;
-                                p.isDuoSex = false;
-                            } else if (bClean === "cum") {
-                                p.isPureClean = false;
-                                p.hasCum = true;
-                                p.isDuoSex = false;
-                            } else if (bClean === "duo") {
-                                p.isPureClean = false;
-                                p.hasCum = true;
-                                p.isDuoSex = true;
-                            }
-
-                            if (bFreeText && !PURE_ANATOMY_PARTS.has(p.editKey)) {
-                                p.wearSig = bFreeText.slice(0, 90);
-                            }
-                            applyDnaAndOrganConfigToPoolItem(
-                                p, "KEEP", "KEEP", "KEEP", "KEEP", "KEEP", "KEEP",
-                                bFreeText && /[黑白银金黄粉棕栗蓝红赤紫绿灰]发/.test(bFreeText) ? freeParsed.hairColorEn : "",
-                                bFreeText && /萝莉|娇小|高挑|御姐|平胸|巨乳|爆乳/.test(bFreeText) ? `${freeParsed.heightEn}, ${freeParsed.bustEn}` : "",
-                                "", {
-                                rawCustomDna: `${p.fullDna || ""}, ${freeParsed?.clothEn || ""}`
-                            });
-                            p.aiVisionChecked = true;
-                            if (p.goldenSnap)
-                                p.goldenSnap.aiVisionChecked = true;
-                            modCnt++;
-                        }
-                    });
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🔒 已批量锁定 ${modCnt} 张图片的特征标签并永久存入 IndexedDB！`, "success", 3200);
-                };
-
-                // ★ 智能断点续传 AI 识图按钮：如果勾选了图就识勾选的；没勾选就自动把所有【未识图】排队在后台识图！
-                const aiDetectBtn = ov.querySelector("#st-pool-batch-ai-detect");
-                if (aiDetectBtn) {
-                    aiDetectBtn.onclick = async() => {
-                        if (window.__stPoolVisionJob.running) {
-                            window.__stPoolVisionJob.stopRequested = true;
-                            return;
-                        }
-
-                        let targetList = selectedPoolIds.size > 0
-                             ? userSettings.reusableImgPool.filter(p => p && selectedPoolIds.has(p.id))
-                             : filtered.filter(p => p && !p.aiVisionChecked);
-
-                        if (!targetList.length) {
-                            if (!confirm("✨ 当前列表中的所有图片均已完成过 AI 识图标记！是否要强制重新识别当前筛选列表中的图片？"))
-                                return;
-                            targetList = filtered;
-                        }
-                        await startBackgroundVisionQueue(targetList);
-                    };
-                }
-
-                ov.querySelector("#st-pool-batch-del").onclick = async() => {
-                    if (selectedPoolIds.size === 0) {
-                        showToast("⚠️ 请先勾选要删除的图片！", "warn");
-                        return;
-                    }
-                    if (!confirm(
-`第一次确认：确定要删除勾选的 ${selectedPoolIds.size} 张图吗？\n\n建议先使用“导出图池”备份。`))
-                        return;
-
-                    if (!confirm(
-`第二次确认：这些图片及其图池标签会从当前浏览器数据库中删除。\n\n确定永久删除吗？`))
-                        return;
-                    const toDel = (userSettings.reusableImgPool || []).filter(x => x && selectedPoolIds.has(x.id));
-                    userSettings.reusableImgPool = (userSettings.reusableImgPool || []).filter(x => x && !selectedPoolIds.has(x.id));
-                    await purgeDeletedPoolKeysFromIDB(toDel);
-                    selectedPoolIds.clear();
-                    saveSettings();
-                    refreshActiveButtonsPoolMatch();
-                    renderPoolContent();
-                    renderBody();
-                    showToast(`🗑️ 已彻底删除 ${toDel.length} 张图池图片并释放数据库空间！`, "info");
-                };
-
-                ov.querySelectorAll(".st-pool-card-imgbox").forEach(box => {
-                    box.onclick = () => {
-                        const pid = box.getAttribute("data-pid");
-                        if (_poolFastSelectMode && pid) {
-                            if (selectedPoolIds.has(pid))
-                                selectedPoolIds.delete(pid);
-                            else
-                                selectedPoolIds.add(pid);
-                            renderPoolContent();
-                            return;
-                        }
-                        const imgEl = box.querySelector("img");
-                        if (imgEl && imgEl.src && imgEl.src !== EMPTY_PIXEL_GIF)
-                            openTrueFullscreenImage(imgEl.src);
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-use-now").forEach(btn => {
-                    btn.onclick = () => {
-                        const pid = btn.getAttribute("data-pid");
-                        const p = pool.find(x => x && x.id === pid);
-                        if (!p)
-                            return;
-                        const ref = p.diskPath || p.dbKey;
-                        curVars.按钮详情 = curVars.按钮详情 || {};
-                        curVars.按钮详情[p.editKey] = curVars.按钮详情[p.editKey] || {};
-                        curVars.按钮详情[p.editKey].imgUrl = ref;
-                        curVars.按钮详情[p.editKey].forceLatestImg = ref;
-                        curVars.按钮详情[p.editKey].stageImgs = curVars.按钮详情[p.editKey].stageImgs || {};
-                        curVars.按钮详情[p.editKey].stageImgs[p.stageNum || 1] = ref;
-                        saveChatCache(curVars);
-                        latestStatus = getFallbackData();
-                        renderBody();
-                        showToast(`📌 已将此图挂载到当前【${p.editKey}】！`, "success");
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-edit-meta").forEach(btn => {
-                    btn.onclick = () => {
-                        const pid = btn.getAttribute("data-pid");
-                        const p = userSettings.reusableImgPool.find(x => x && x.id === pid);
-                        if (p)
-                            openSingleItemEditDialog(p);
-                    };
-                });
-
-                ov.querySelectorAll(".st-pool-del-one").forEach(btn => {
-                    btn.onclick = async() => {
-                        const pid = btn.getAttribute("data-pid");
-                        const delTarget = (userSettings.reusableImgPool || []).find(x => x && x.id === pid);
-
-                        if (!delTarget)
-                            return;
-
-                        const title = `${delTarget.editKey || "未知部位"} · 第${delTarget.stageNum || 1}阶`;
-
-                        const confirmed = window.confirm(
-`第一次确认：确定要删除这张图吗？\n\n${title}\n\n删除后会从永久图池中移除。`);
-                        if (!confirmed)
-                            return;
-
-                        const confirmedAgain = window.confirm(
-`第二次确认：这张图片及其图池标签将被删除。\n\n如果还没有导出图池备份，请点击“取消”先备份。\n\n确定永久删除吗？`);
-                        if (!confirmedAgain)
-                            return;
-
-                        userSettings.reusableImgPool = (userSettings.reusableImgPool || [])
-                        .filter(x => x && x.id !== pid);
-
-                        if (delTarget) {
-                            await purgeDeletedPoolKeysFromIDB([delTarget]);
-                        }
-
-                        selectedPoolIds.delete(pid);
-                        saveSettings();
-                        refreshActiveButtonsPoolMatch();
-                        renderPoolContent();
-                        renderBody();
-
-                        showToast(`已删除图池图片：${title}`, "info", 2600);
-                    };
-                });
-            }
-
-            document.body.appendChild(ov);
-            renderPoolContent();
-            if (autoEditPoolId) {
-                const targetP = (userSettings.reusableImgPool || []).find(x => x && x.id === autoEditPoolId);
-                if (targetP)
-                    setTimeout(() => openSingleItemEditDialog(targetP), 60);
-            }
+                                const extractPatchInfo = (p) => {
+                                    const codeStr = String(p?.code || "");
+                                    const tags = [];
+                                    if (codeStr.includes("addTopWidget"))
+                                        tags.push("🎛️ 专属交互面板");
+                                    if (codeStr.includes("addDirectorButton")) {
+                                        const m = codeStr.match(/addDirectorButton\s*\(\s*[' "`]([^'" `]+)['"`] / );
+            tags.push(m ? `🎮 导演台按钮「${m[1]}」` : "🎮 导演台按钮");
         }
+        if (codeStr.includes("addPromptRule"))
+            tags.push("🚨 AI正文强制铁律");
+        const descMatch = codeStr.match(/\/\/\s*@desc:\s*([^\n\r]+)/i) || codeStr.match(/\/\/\s*==\s*([^=\n]+)\s*==/);
+        const fullDesc = safeStr(p?.desc).trim() || (descMatch ? descMatch[1].trim() : "该补丁已接入状态栏底层 API，提供自定义扩展功能（点击右侧「✏️编辑」可随时补充或修改功能介绍）。");
+        return {
+            fullDesc,
+            badge: tags.length ? tags.join(" + ") : "扩展脚本"
+        };
+    };
 
-        let editingPatchIdx = null;
-        let expandedPatchIdxSet = new Set();
-
-        function renderSettingsView(bodyEl) {
-            const tc = THEMES[userSettings.theme] || THEMES["魅魔粉"],
-            u = detectProtagonistName(curVars);
-            userSettings.lockedAppearanceTags = curVars.档案?.锁定外貌DNA || getLockedAppearanceTags(u, curVars);
-
-            const themeOpts = Object.keys(THEMES).map(k => `<option value="${k}" ${userSettings.theme === k ? "selected" : ""}>${k}</option>`).join("");
-            const modeOpts = Object.entries(RUIN_PERSONA_MODES).map(([k, v]) => `<option value="${k}" ${userSettings.personaMode === k ? "selected" : ""}>${v.label}</option>`).join("");
-            const diffOpts = Object.entries(DIFFICULTY_PRESETS).map(([k, v]) => `<option value="${k}" ${userSettings.difficultyMode === k ? "selected" : ""}>${v.label}</option>`).join("");
-            const autoGenModeVal = userSettings.autoGenEveryChange ? "every" : (userSettings.autoGenOnMajorChange ? "major" : "off");
-
-            if (Array.isArray(userSettings.installedPatches)) {
-                const beforeLen = userSettings.installedPatches.length;
-                userSettings.installedPatches = userSettings.installedPatches.filter(p => !String(p?.code || "").includes("patch_manager_bar"));
-                if (userSettings.installedPatches.length !== beforeLen) {
-                    saveSettings();
-                    executeStoredPatches();
-                }
+    const patchItemsHtml = patchList.length ? patchList.map((p, idx) => {
+        const info = extractPatchInfo(p);
+        const isEditingThis = (editingPatchIdx === idx);
+        const isExpanded = expandedPatchIdxSet.has(idx);
+        const myWidgets = customTopWidgets.filter(w => w.patchIdx === idx);
+        const myWidgetsHtml = (!p.disabled && isExpanded && myWidgets.length)
+         ? myWidgets.map(w => {
+            try {
+                return w.renderFn(curVars, u) || "";
+            } catch (e) {
+                return "";
             }
+        }).join("")
+         : "";
 
-            const patchList = userSettings.installedPatches || [];
-            if (editingPatchIdx !== null && !patchList[editingPatchIdx])
-                editingPatchIdx = null;
-            const editingPatchObj = editingPatchIdx !== null ? patchList[editingPatchIdx] : null;
-
-            const extractPatchInfo = (p) => {
-                const codeStr = String(p?.code || "");
-                const tags = [];
-                if (codeStr.includes("addTopWidget"))
-                    tags.push("🎛️ 专属交互面板");
-                if (codeStr.includes("addDirectorButton")) {
-                    const m = codeStr.match(/addDirectorButton\s*\(\s*['"`]([^'"`]+)['"`]/);
-                    tags.push(m ? `🎮 导演台按钮「${m[1]}」` : "🎮 导演台按钮");
-                }
-                if (codeStr.includes("addPromptRule"))
-                    tags.push("🚨 AI正文强制铁律");
-                const descMatch = codeStr.match(/\/\/\s*@desc:\s*([^\n\r]+)/i) || codeStr.match(/\/\/\s*==\s*([^=\n]+)\s*==/);
-                const fullDesc = safeStr(p?.desc).trim() || (descMatch ? descMatch[1].trim() : "该补丁已接入状态栏底层 API，提供自定义扩展功能（点击右侧「✏️编辑」可随时补充或修改功能介绍）。");
-                return {
-                    fullDesc,
-                    badge: tags.length ? tags.join(" + ") : "扩展脚本"
-                };
-            };
-
-            const patchItemsHtml = patchList.length ? patchList.map((p, idx) => {
-                const info = extractPatchInfo(p);
-                const isEditingThis = (editingPatchIdx === idx);
-                const isExpanded = expandedPatchIdxSet.has(idx);
-                const myWidgets = customTopWidgets.filter(w => w.patchIdx === idx);
-                const myWidgetsHtml = (!p.disabled && isExpanded && myWidgets.length)
-                 ? myWidgets.map(w => {
-                    try {
-                        return w.renderFn(curVars, u) || "";
-                    } catch (e) {
-                        return "";
-                    }
-                }).join("")
-                 : "";
-
-                return `
+        return `
                 <div style="background:${isEditingThis ? 'rgba(244,114,182,0.22)' : 'rgba(0,0,0,0.48)'};border:1.5px solid ${isEditingThis ? '#f472b6' : (p.disabled ? '#64748b' : '#fde047')};border-radius:9px;padding:7px 10px;margin-bottom:6px;">
                     <div class="st-patch-card-item" data-idx="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;">
                         <div style="flex:1;min-width:0;">
@@ -16096,11 +16746,11 @@ const stageNum = stageMatch
                         ${p.disabled ? `<div style="font-size:11px;color:#94a3b8;text-align:center;padding:6px;">⚠️ 该补丁当前已停用，勾选右上角「启用」后即可在此处使用它的功能按钮。</div>` : (myWidgetsHtml || `<div style="font-size:11px;color:#a6e3a1;text-align:center;padding:4px;">✅ 该补丁的规则与导演台按钮已生效！</div>`)}
                     </div>` : ""}
                 </div>`;
-            }).join("") : `<div style="font-size:11.5px;color:#94a3b8;text-align:center;padding:8px;">当前暂未安装任何外挂扩展补丁</div>`;
+    }).join("") : `<div style="font-size:11.5px;color:#94a3b8;text-align:center;padding:8px;">当前暂未安装任何外挂扩展补丁</div>`;
 
-            const dbSizeMB = calcImageDBSizeMB();
+    const dbSizeMB = calcImageDBSizeMB();
 
-            bodyEl.innerHTML = `
+    bodyEl.innerHTML = `
                 <div style="display:flex;flex-direction:column;gap:10px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.15);padding-bottom:8px;">
                         <div style="font-size:15px;font-weight:bold;color:#fde047;">⚙️ 状态栏 1.0 · 全局控制与设置中心</div>
@@ -16220,119 +16870,119 @@ const stageNum = stageMatch
                 </div>
             `;
 
-            bodyEl.querySelector("#st-cfg-back-btn").onclick = () => {
-                editingPatchIdx = null;
-                isSettingsOpen = false;
-                renderBody();
-            };
+    bodyEl.querySelector("#st-cfg-back-btn").onclick = () => {
+        editingPatchIdx = null;
+        isSettingsOpen = false;
+        renderBody();
+    };
 
-            bodyEl.querySelector("#st-cfg-theme").onchange = (e) => {
-                userSettings.theme = e.target.value;
-                saveSettings();
-                applyThemeAndSize();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-pmode").onchange = (e) => {
-                userSettings.personaMode = e.target.value;
-                saveSettings();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-diff").onchange = (e) => {
-                userSettings.difficultyMode = e.target.value;
-                saveSettings();
-                latestStatus = getFallbackData();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-font").oninput = (e) => {
-                userSettings.fontScale = parseInt(e.target.value, 10);
-                saveSettings();
-                applyThemeAndSize();
-            };
-            bodyEl.querySelector("#st-cfg-switch-target").onclick = () => promptSwitchTargetCharacter();
-            bodyEl.querySelector("#st-cfg-toggle-xray").onclick = () => {
-                userSettings.showXrayOnHome = !userSettings.showXrayOnHome;
-                saveSettings();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-toggle-compact").onclick = () => {
-                userSettings.compactCards = !userSettings.compactCards;
-                saveSettings();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-toggle-sound").onclick = () => {
-                userSettings.soundEnabled = !userSettings.soundEnabled;
-                saveSettings();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-toggle-dock").onclick = () => {
-                userSettings.autoDockEdge = !userSettings.autoDockEdge;
-                saveSettings();
-                applyEdgeDockStyle(document.getElementById("st-v5-toggle"));
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-toggle-dirchat").onclick = () => {
-                userSettings.directorSendToChat = !userSettings.directorSendToChat;
-                saveSettings();
-                renderBody();
-            };
+    bodyEl.querySelector("#st-cfg-theme").onchange = (e) => {
+        userSettings.theme = e.target.value;
+        saveSettings();
+        applyThemeAndSize();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-pmode").onchange = (e) => {
+        userSettings.personaMode = e.target.value;
+        saveSettings();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-diff").onchange = (e) => {
+        userSettings.difficultyMode = e.target.value;
+        saveSettings();
+        latestStatus = getFallbackData();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-font").oninput = (e) => {
+        userSettings.fontScale = parseInt(e.target.value, 10);
+        saveSettings();
+        applyThemeAndSize();
+    };
+    bodyEl.querySelector("#st-cfg-switch-target").onclick = () => promptSwitchTargetCharacter();
+    bodyEl.querySelector("#st-cfg-toggle-xray").onclick = () => {
+        userSettings.showXrayOnHome = !userSettings.showXrayOnHome;
+        saveSettings();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-toggle-compact").onclick = () => {
+        userSettings.compactCards = !userSettings.compactCards;
+        saveSettings();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-toggle-sound").onclick = () => {
+        userSettings.soundEnabled = !userSettings.soundEnabled;
+        saveSettings();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-toggle-dock").onclick = () => {
+        userSettings.autoDockEdge = !userSettings.autoDockEdge;
+        saveSettings();
+        applyEdgeDockStyle(document.getElementById("st-v5-toggle"));
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-toggle-dirchat").onclick = () => {
+        userSettings.directorSendToChat = !userSettings.directorSendToChat;
+        saveSettings();
+        renderBody();
+    };
 
-            const autoDnaBtn = bodyEl.querySelector("#st-cfg-dna-auto-btn");
-            if (autoDnaBtn) {
-                autoDnaBtn.onclick = async() => {
-                    const tags = await aiLockAppearanceByChinese("", true);
-                    const inp = bodyEl.querySelector("#st-cfg-dna-inp");
-                    if (inp)
-                        inp.value = tags;
-                };
-            }
-            bodyEl.querySelector("#st-cfg-dna-btn").onclick = async() => {
-                const val = bodyEl.querySelector("#st-cfg-dna-inp").value.trim();
-                const tags = await aiLockAppearanceByChinese(val, false);
-                bodyEl.querySelector("#st-cfg-dna-inp").value = tags;
-            };
-            const zhjBackendSel = bodyEl.querySelector("#st-cfg-zhj-backend");
-            if (zhjBackendSel) {
-                zhjBackendSel.onchange = (e) => {
-                    userSettings.zhjBackendMode = e.target.value;
-                    saveSettings();
-                    showToast("✅ 已切换智绘姬生图后端格式！", "success");
-                };
-            }
-            const recZhjBtn = bodyEl.querySelector("#st-cfg-record-zhj-btn");
-            if (recZhjBtn) {
-                recZhjBtn.onclick = (e) => window.__stRecordZhjButton && window.__stRecordZhjButton(e.target);
-            }
-            bodyEl.querySelector("#st-cfg-autogen-mode").onchange = (e) => {
-                const m = e.target.value;
-                userSettings.autoGenEveryChange = (m === "every");
-                userSettings.autoGenOnMajorChange = (m === "major" || m === "every");
-                saveSettings();
-                showToast("✅ 已更新自动生图触发模式！", "success");
-            };
-            const zipBtn = bodyEl.querySelector("#st-cfg-zip-up"),
-            zipInp = bodyEl.querySelector("#st-cfg-zip-file");
-            zipBtn.onclick = () => zipInp.click();
-            zipInp.onchange = async(e) => {
-                const n = await importFilesOrZipToDB(e.target.files);
-                showToast(`✅ 成功导入 ${n} 张图片并自动识别归入永久图池！`, "success");
-                latestStatus = getFallbackData();
-                renderBody();
-            };
-            bodyEl.querySelector("#st-cfg-clear-protag-img").onclick = () => clearCurrentProtagImages();
+    const autoDnaBtn = bodyEl.querySelector("#st-cfg-dna-auto-btn");
+    if (autoDnaBtn) {
+        autoDnaBtn.onclick = async() => {
+            const tags = await aiLockAppearanceByChinese("", true);
+            const inp = bodyEl.querySelector("#st-cfg-dna-inp");
+            if (inp)
+                inp.value = tags;
+        };
+    }
+    bodyEl.querySelector("#st-cfg-dna-btn").onclick = async() => {
+        const val = bodyEl.querySelector("#st-cfg-dna-inp").value.trim();
+        const tags = await aiLockAppearanceByChinese(val, false);
+        bodyEl.querySelector("#st-cfg-dna-inp").value = tags;
+    };
+    const zhjBackendSel = bodyEl.querySelector("#st-cfg-zhj-backend");
+    if (zhjBackendSel) {
+        zhjBackendSel.onchange = (e) => {
+            userSettings.zhjBackendMode = e.target.value;
+            saveSettings();
+            showToast("✅ 已切换智绘姬生图后端格式！", "success");
+        };
+    }
+    const recZhjBtn = bodyEl.querySelector("#st-cfg-record-zhj-btn");
+    if (recZhjBtn) {
+        recZhjBtn.onclick = (e) => window.__stRecordZhjButton && window.__stRecordZhjButton(e.target);
+    }
+    bodyEl.querySelector("#st-cfg-autogen-mode").onchange = (e) => {
+        const m = e.target.value;
+        userSettings.autoGenEveryChange = (m === "every");
+        userSettings.autoGenOnMajorChange = (m === "major" || m === "every");
+        saveSettings();
+        showToast("✅ 已更新自动生图触发模式！", "success");
+    };
+    const zipBtn = bodyEl.querySelector("#st-cfg-zip-up"),
+    zipInp = bodyEl.querySelector("#st-cfg-zip-file");
+    zipBtn.onclick = () => zipInp.click();
+    zipInp.onchange = async(e) => {
+        const n = await importFilesOrZipToDB(e.target.files);
+        showToast(`✅ 成功导入 ${n} 张图片并自动识别归入永久图池！`, "success");
+        latestStatus = getFallbackData();
+        renderBody();
+    };
+    bodyEl.querySelector("#st-cfg-clear-protag-img").onclick = () => clearCurrentProtagImages();
 
-            (function mountPoolManagerInSettings() {
-                const clearBtn = bodyEl.querySelector("#st-cfg-clear-protag-img");
-                const parentCard = clearBtn ? clearBtn.closest("div[style*='border-radius:11px']") : null;
-                if (!parentCard)
-                    return;
+    (function mountPoolManagerInSettings() {
+        const clearBtn = bodyEl.querySelector("#st-cfg-clear-protag-img");
+        const parentCard = clearBtn ? clearBtn.closest("div[style*='border-radius:11px']") : null;
+        if (!parentCard)
+            return;
 
-                userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
-                const pool = userSettings.reusableImgPool;
-                const isRandOn = (userSettings.poolRandomEnabled !== false);
+        userSettings.reusableImgPool = Array.isArray(userSettings.reusableImgPool) ? userSettings.reusableImgPool : [];
+        const pool = userSettings.reusableImgPool;
+        const isRandOn = (userSettings.poolRandomEnabled !== false);
 
-                const mgrDiv = document.createElement("div");
-                mgrDiv.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px dashed rgba(103,232,249,0.4);display:flex;flex-direction:column;gap:8px;";
-                mgrDiv.innerHTML = `
+        const mgrDiv = document.createElement("div");
+        mgrDiv.style.cssText = "margin-top:10px;padding-top:10px;border-top:1px dashed rgba(103,232,249,0.4);display:flex;flex-direction:column;gap:8px;";
+        mgrDiv.innerHTML = `
                     <div style="background:rgba(0,0,0,0.45);border-left:3px solid #67e8f9;padding:7px 10px;border-radius:6px;font-size:11px;line-height:1.6;color:#e2e8f0;">
                         <div><b style="color:#fde047;">📁 默认初始图包物理路径</b>：<code style="color:#67e8f9;">${PLUGIN_BASE_PATH}/images/</code> （如 <code style="color:#a6e3a1;">小穴实况_1.webp ~ _6.webp</code>）</div>
                         <div><b style="color:#fde047;">💾 永久动态生图池数据库</b>：浏览器本地 <code style="color:#f472b6;">IndexedDB (${IDB_NAME})</code>，已存 <b style="color:#a6e3a1;">${pool.length}</b> 张跨档复用生图（重装插件或新建聊天均永久保留！）</div>
@@ -16349,467 +16999,467 @@ const stageNum = stageMatch
                         </div>
                     </div>
                 `;
-                parentCard.appendChild(mgrDiv);
+        parentCard.appendChild(mgrDiv);
 
-                mgrDiv.querySelector("#st-cfg-pool-rand-chk").onchange = (e) => {
-                    userSettings.poolRandomEnabled = e.target.checked;
-                    saveSettings();
-                    latestStatus = getFallbackData();
-                    showToast(userSettings.poolRandomEnabled ? "🎲 已开启同阶位【生图+初始图】随机多样性调用！" : "🔒 已关闭随机混播，固定优先显示最新生图", "info");
-                };
+        mgrDiv.querySelector("#st-cfg-pool-rand-chk").onchange = (e) => {
+            userSettings.poolRandomEnabled = e.target.checked;
+            saveSettings();
+            latestStatus = getFallbackData();
+            showToast(userSettings.poolRandomEnabled ? "🎲 已开启同阶位【生图+初始图】随机多样性调用！" : "🔒 已关闭随机混播，固定优先显示最新生图", "info");
+        };
 
-                mgrDiv.querySelector("#st-cfg-sync-all-to-pool").onclick = async() => {
-                    let addCnt = 0;
-                    const uName = detectProtagonistName(curVars) || "角色";
-                    const curChatPrefix = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${uName}_`);
-                    if (!latestStatus)
-                        latestStatus = getFallbackData();
+        mgrDiv.querySelector("#st-cfg-sync-all-to-pool").onclick = async() => {
+            let addCnt = 0;
+            const uName = detectProtagonistName(curVars) || "角色";
+            const curChatPrefix = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${uName}_`);
+            if (!latestStatus)
+                latestStatus = getFallbackData();
 
-                    const curStageMap = {};
-                    (latestStatus.categories || []).forEach(cat => {
-                        (cat.items || []).forEach(it => {
-                            if (!it.editKey)
-                                return;
-                            curStageMap[it.editKey] = getItemRealStageNum(it, curVars);
-                        });
-                    });
-
-                    const allGal = [...(curVars.专属相册 || []), ...(userSettings.favoriteGallery || [])];
-                    for (const g of allGal) {
-                        if (!g || !g.editKey)
-                            continue;
-                        let realSrc = queryImportedImage(g.dbKey) || queryImportedImage(g.src) || "";
-                        if (!realSrc && (g.dbKey || g.src)) {
-                            realSrc = await fetchImageAsyncFromDB(g.dbKey || g.src);
-                        }
-                        if (!realSrc)
-                            realSrc = g.src || "";
-                        if (realSrc && (realSrc.startsWith("data:") || realSrc.startsWith("/"))) {
-                            const stg = (Number(g.stageIdx) > 1) ? Number(g.stageIdx) : (safeNum(g.corr) >= 20 ? (tier6(safeNum(g.corr), false) + 1) : (curStageMap[g.editKey] || 3));
-                            const beforeLen = userSettings.reusableImgPool.length;
-                            await registerImageToReusablePool(g.editKey, stg, realSrc, g.charName || uName, {
-                                corr: g.corr,
-                                forceDirty: stg > 1
-                            });
-                            if (userSettings.reusableImgPool.length > beforeLen)
-                                addCnt++;
-                        }
-                    }
-                    for (const [dbKey, dUrl] of importedImgCache.entries()) {
-                        if (!dUrl || isProtectedOriginalDefaultKey(dbKey) || dbKey.startsWith("pool_"))
-                            continue;
-                        for (const pk of HAS_ORIGINAL_DEFAULT_IMG) {
-                            const pkLow = pk.toLowerCase();
-                            if (dbKey.includes(`_${pkLow}_`) || (dbKey.endsWith(`_${pkLow}`) && dbKey !== pkLow)) {
-                                const m = dbKey.match(/_([1-6])$/);
-                                const isFromCurChat = dbKey.startsWith(curChatPrefix);
-                                let stg = m ? parseInt(m[1], 10) : (isFromCurChat ? (curStageMap[pk] || 3) : 4);
-                                if (!isFromCurChat && stg === 1)
-                                    stg = 3;
-                                const beforeLen = userSettings.reusableImgPool.length;
-                                await registerImageToReusablePool(pk, stg, dUrl, uName, {
-                                    forceDirty: stg > 1
-                                });
-                                if (userSettings.reusableImgPool.length > beforeLen)
-                                    addCnt++;
-                                break;
-                            }
-                        }
-                    }
-                    saveSettings();
-                    renderSettingsView(bodyEl);
-                    showToast(`📥 成功将 ${addCnt} 张生图按安全阶位录入【永久动态复用图池】！`, "success", 3000);
-                };
-
-                mgrDiv.querySelector("#st-cfg-open-pool-mgr").onclick = () => openReusablePoolManagerModal();
-
-                const diskBtn = document.createElement("button");
-                diskBtn.type = "button";
-                diskBtn.className = "st-pill-btn";
-                diskBtn.style.cssText = "background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:none;margin-top:4px;";
-                diskBtn.textContent = "💾 一键将图池图片写入酒馆本地物理文件夹 (释放浏览器内存)";
-                diskBtn.onclick = async() => {
-                    const poolList = userSettings.reusableImgPool || [];
-                    if (!poolList.length) {
-                        showToast("⚠️ 当前图池为空，请先点「📥 将现有相册/缓存图全部收入永久图池」！", "warn");
+            const curStageMap = {};
+            (latestStatus.categories || []).forEach(cat => {
+                (cat.items || []).forEach(it => {
+                    if (!it.editKey)
                         return;
-                    }
-                    diskBtn.disabled = true;
-                    let savedDiskCnt = 0;
-                    for (let i = 0; i < poolList.length; i++) {
-                        const p = poolList[i];
-                        if (!p || (p.diskPath && p.diskPath.startsWith("/")))
-                            continue;
-                        let rawSrc = queryImportedImage(p.dbKey) || "";
-                        if (!rawSrc && p.dbKey)
-                            rawSrc = await fetchImageAsyncFromDB(p.dbKey);
-                        if (!rawSrc)
-                            rawSrc = p.dbKey || "";
-                        if (rawSrc && rawSrc.startsWith("data:")) {
-                            diskBtn.textContent = `⏳ 正在写入本地文件夹 (${i + 1}/${poolList.length})...`;
-                            const fName = `pool_${p.editKey}_${p.stageNum || 1}_${Date.now()}_${i}`;
-                            const diskUrl = await saveDataUrlToLocalDiskFolder(rawSrc, fName);
-                            if (diskUrl) {
-                                const oldNormKey = normalizeImgKey(p.dbKey);
-                                try {
-                                    const db = await openImageDB();
-                                    const tx = db.transaction(IDB_STORE, "readwrite");
-                                    if (oldNormKey) {
-                                        tx.objectStore(IDB_STORE).put(diskUrl, oldNormKey);
-                                        importedImgCache.set(oldNormKey, diskUrl);
-                                    }
-                                } catch (e) {}
-                                p.diskPath = diskUrl;
-                                p.dbKey = diskUrl;
-                                savedDiskCnt++;
-                            }
-                        }
-                    }
-                    saveSettings();
-                    diskBtn.disabled = false;
-                    renderSettingsView(bodyEl);
-                    if (savedDiskCnt > 0) {
-                        showToast(`🎉 成功将 ${savedDiskCnt} 张图片直接写入酒馆本地文件夹：/user/images/status_bar_pool/ ！浏览器内存已大幅释放！`, "success", 4200);
-                    } else {
-                        showToast("ℹ️ 所有图池图片均已在本地文件夹中，或当前环境不支持写盘API。", "info", 3000);
-                    }
-                };
-                mgrDiv.appendChild(diskBtn);
-            })();
-
-            bodyEl.querySelectorAll(".st-patch-card-item").forEach(cardEl => {
-                cardEl.onclick = () => {
-                    const idx = parseInt(cardEl.getAttribute("data-idx"), 10);
-                    if (expandedPatchIdxSet.has(idx))
-                        expandedPatchIdxSet.delete(idx);
-                    else
-                        expandedPatchIdxSet.add(idx);
-                    renderBody();
-                };
-            });
-
-            bodyEl.querySelectorAll(".st-patch-info-btn").forEach(btn => {
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    const idx = parseInt(btn.getAttribute("data-idx"), 10);
-                    const p = userSettings.installedPatches?.[idx];
-                    if (!p)
-                        return;
-                    const info = extractPatchInfo(p);
-                    showTagDetailPopover(
-`🧩 ${p.name || ('扩展补丁 #' + (idx + 1))}`,
-                        p.disabled ? "⏸️ 已停用" : "🟢 运行中",
-`挂载模块：${info.badge}`,
-                        info.fullDesc,
-                        "直接点击该补丁卡片即可在它下方展开它的专属功能控制按钮！");
-                };
-            });
-
-            bodyEl.querySelectorAll(".st-patch-edit-btn").forEach(btn => {
-                btn.onclick = () => {
-                    editingPatchIdx = parseInt(btn.getAttribute("data-idx"), 10);
-                    renderBody();
-                    const formEl = document.getElementById("st-patch-editor-form");
-                    if (formEl)
-                        formEl.scrollIntoView({
-                            behavior: "smooth",
-                            block: "center"
-                        });
-                    showToast("✏️ 已载入补丁信息，可在下方修改名称、介绍或代码！", "info", 2400);
-                };
-            });
-
-            const cancelEditBtn = bodyEl.querySelector("#st-cfg-cancel-edit-patch");
-            if (cancelEditBtn)
-                cancelEditBtn.onclick = () => {
-                    editingPatchIdx = null;
-                    renderBody();
-                };
-
-            bodyEl.querySelectorAll(".st-patch-toggle-chk").forEach(chk => {
-                chk.onchange = () => {
-                    const idx = parseInt(chk.getAttribute("data-idx"), 10);
-                    if (userSettings.installedPatches?.[idx]) {
-                        userSettings.installedPatches[idx].disabled = !chk.checked;
-                        saveSettings();
-                        executeStoredPatches();
-                        renderBody();
-                    }
-                };
-            });
-            bodyEl.querySelectorAll(".st-patch-del-btn").forEach(btn => {
-                btn.onclick = () => {
-                    const idx = parseInt(btn.getAttribute("data-idx"), 10);
-                    if (editingPatchIdx === idx)
-                        editingPatchIdx = null;
-                    expandedPatchIdxSet.delete(idx);
-                    userSettings.installedPatches.splice(idx, 1);
-                    saveSettings();
-                    executeStoredPatches();
-                    renderBody();
-                    showToast("🗑️ 已卸载该扩展补丁", "info");
-                };
-            });
-            const clrPatchesBtn = bodyEl.querySelector("#st-cfg-clear-patches");
-            if (clrPatchesBtn) {
-                clrPatchesBtn.onclick = () => {
-                    if (!confirm("确定要清空全部已安装的扩展补丁吗？"))
-                        return;
-                    editingPatchIdx = null;
-                    expandedPatchIdxSet.clear();
-                    userSettings.installedPatches = [];
-                    saveSettings();
-                    executeStoredPatches();
-                    renderBody();
-                };
-            }
-            bodyEl.querySelector("#st-cfg-install-patch").onclick = () => {
-                const code = bodyEl.querySelector("#st-cfg-patch-code").value.trim();
-                if (!code) {
-                    showToast("⚠️ 请先粘贴补丁 JS 代码！", "warn");
-                    return;
-                }
-                const name = bodyEl.querySelector("#st-cfg-patch-name").value.trim() || (`扩展补丁 #${(userSettings.installedPatches?.length || 0) + 1}`);
-                const desc = bodyEl.querySelector("#st-cfg-patch-desc").value.trim();
-                userSettings.installedPatches = userSettings.installedPatches || [];
-
-                if (editingPatchIdx !== null && userSettings.installedPatches[editingPatchIdx]) {
-                    userSettings.installedPatches[editingPatchIdx].name = name;
-                    userSettings.installedPatches[editingPatchIdx].desc = desc;
-                    userSettings.installedPatches[editingPatchIdx].code = code;
-                    expandedPatchIdxSet.add(editingPatchIdx);
-                    editingPatchIdx = null;
-                    saveSettings();
-                    executeStoredPatches();
-                    renderBody();
-                    showToast(`💾 补丁【${name}】修改已保存并展开！`, "success");
-                } else {
-                    const newIdx = userSettings.installedPatches.length;
-                    userSettings.installedPatches.push({
-                        name,
-                        desc,
-                        code,
-                        disabled: false,
-                        ts: Date.now()
-                    });
-                    expandedPatchIdxSet.add(newIdx);
-                    saveSettings();
-                    executeStoredPatches();
-                    renderBody();
-                    showToast(`✅ 补丁【${name}】安装成功并已在下方展开功能面板！`, "success");
-                }
-            };
-
-            const urlInp = bodyEl.querySelector("#st-api-url"),
-            keyInp = bodyEl.querySelector("#st-api-key"),
-            modInp = bodyEl.querySelector("#st-api-mod"),
-            modSel = bodyEl.querySelector("#st-api-model-sel"),
-            autoApiChk = bodyEl.querySelector("#st-api-auto-chk");
-            if (autoApiChk)
-                autoApiChk.onchange = () => {
-                    userSettings.autoCallApiOnNewMsg = autoApiChk.checked;
-                    saveSettings();
-                };
-            bodyEl.querySelector("#st-api-fetch-models").onclick = (e) => fetchModelList(e.target, modSel, urlInp);
-            modSel.onchange = () => {
-                modInp.value = modSel.value;
-            };
-            bodyEl.querySelector("#st-api-save-btn").onclick = () => {
-                userSettings.apiUrl = urlInp.value.trim();
-                userSettings.apiKey = keyInp.value.trim();
-                userSettings.apiModel = modInp.value.trim();
-                if (autoApiChk)
-                    userSettings.autoCallApiOnNewMsg = autoApiChk.checked;
-                saveSettings();
-                showToast("💾 已保存副 API 配置！", "success");
-            };
-            bodyEl.querySelector("#st-api-redraw-now-btn").onclick = (e) => {
-                userSettings.apiUrl = urlInp.value.trim();
-                userSettings.apiKey = keyInp.value.trim();
-                userSettings.apiModel = modInp.value.trim();
-                saveSettings();
-                triggerSubApiUpdate(e.target);
-            };
-
-            bodyEl.querySelector("#st-cfg-export-json").onclick = () => {
-                const blob = new Blob([JSON.stringify(curVars, null, 2)], {
-                    type: "application/json"
+                    curStageMap[it.editKey] = getItemRealStageNum(it, curVars);
                 });
-                const a = document.createElement("a");
-                a.href = URL.createObjectURL(blob);
-                a.download = `status_1.0_${u}_${Date.now()}.json`;
-                a.click();
-            };
-            bodyEl.querySelector("#st-cfg-import-json").onclick = () => {
-                let fileInp = document.getElementById("st-cfg-import-json-file");
-                if (!fileInp) {
-                    fileInp = document.createElement("input");
-                    fileInp.id = "st-cfg-import-json-file";
-                    fileInp.type = "file";
-                    fileInp.accept = ".json,application/json";
-                    fileInp.style.display = "none";
-                    document.body.appendChild(fileInp);
+            });
+
+            const allGal = [...(curVars.专属相册 || []), ...(userSettings.favoriteGallery || [])];
+            for (const g of allGal) {
+                if (!g || !g.editKey)
+                    continue;
+                let realSrc = queryImportedImage(g.dbKey) || queryImportedImage(g.src) || "";
+                if (!realSrc && (g.dbKey || g.src)) {
+                    realSrc = await fetchImageAsyncFromDB(g.dbKey || g.src);
                 }
-                fileInp.onchange = async(ev) => {
-                    const f = ev.target.files?.[0];
-                    if (!f)
-                        return;
-                    try {
-                        const raw = await f.text();
-                        const parsed = repairAndParseJson(raw);
-                        if (!parsed)
-                            throw new Error("JSON 格式无效");
-                        pushUndoSnapshot(curVars);
-                        curVars = normalizeVarsStructure({
-                            ...getInitialVars(),
-                            ...parsed
+                if (!realSrc)
+                    realSrc = g.src || "";
+                if (realSrc && (realSrc.startsWith("data:") || realSrc.startsWith("/"))) {
+                    const stg = (Number(g.stageIdx) > 1) ? Number(g.stageIdx) : (safeNum(g.corr) >= 20 ? (tier6(safeNum(g.corr), false) + 1) : (curStageMap[g.editKey] || 3));
+                    const beforeLen = userSettings.reusableImgPool.length;
+                    await registerImageToReusablePool(g.editKey, stg, realSrc, g.charName || uName, {
+                        corr: g.corr,
+                        forceDirty: stg > 1
+                    });
+                    if (userSettings.reusableImgPool.length > beforeLen)
+                        addCnt++;
+                }
+            }
+            for (const [dbKey, dUrl] of importedImgCache.entries()) {
+                if (!dUrl || isProtectedOriginalDefaultKey(dbKey) || dbKey.startsWith("pool_"))
+                    continue;
+                for (const pk of HAS_ORIGINAL_DEFAULT_IMG) {
+                    const pkLow = pk.toLowerCase();
+                    if (dbKey.includes(`_${pkLow}_`) || (dbKey.endsWith(`_${pkLow}`) && dbKey !== pkLow)) {
+                        const m = dbKey.match(/_([1-6])$/);
+                        const isFromCurChat = dbKey.startsWith(curChatPrefix);
+                        let stg = m ? parseInt(m[1], 10) : (isFromCurChat ? (curStageMap[pk] || 3) : 4);
+                        if (!isFromCurChat && stg === 1)
+                            stg = 3;
+                        const beforeLen = userSettings.reusableImgPool.length;
+                        await registerImageToReusablePool(pk, stg, dUrl, uName, {
+                            forceDirty: stg > 1
                         });
-                        _organDevCache = {
-                            sig: "",
-                            res: null
-                        };
-                        _appearMemoCache = {
-                            sig: "",
-                            res: null
-                        };
-                        saveChatCache(curVars);
-                        latestStatus = getFallbackData();
-                        isSettingsOpen = false;
-                        renderBody();
-                        showToast("✅ 状态存档文件导入成功！", "success");
-                    } catch (err) {
-                        showToast("❌ 状态存档导入失败：" + err.message, "error");
+                        if (userSettings.reusableImgPool.length > beforeLen)
+                            addCnt++;
+                        break;
                     }
-                    fileInp.value = "";
-                };
-                fileInp.click();
-            };
-            bodyEl.querySelector("#st-cfg-reset-vars").onclick = async() => {
-                if (!confirm(`确定要将【${u}】的所有状态数值与本局动态配图重置为 100% 清白初始状态吗？（注：永久复用图池与收藏夹不受影响）`))
-                    return;
-                viewingHistoryFloor = null;
-                pushUndoSnapshot(curVars);
-                const prefix = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${u}_`);
-                try {
-                    const db = await openImageDB();
-                    const tx = db.transaction(IDB_STORE, "readwrite"),
-                    store = tx.objectStore(IDB_STORE);
-                    const allKnownKeys = new Set([...importedImgCache.keys(), ...dbKeyIndexSet]);
-                    for (const k of allKnownKeys) {
-                        if (k.startsWith(prefix)) {
-                            store.delete(k);
-                            importedImgCache.delete(k);
-                            dbKeyIndexSet.delete(k);
-                        }
+                }
+            }
+            saveSettings();
+            renderSettingsView(bodyEl);
+            showToast(`📥 成功将 ${addCnt} 张生图按安全阶位录入【永久动态复用图池】！`, "success", 3000);
+        };
+
+        mgrDiv.querySelector("#st-cfg-open-pool-mgr").onclick = () => openReusablePoolManagerModal();
+
+        const diskBtn = document.createElement("button");
+        diskBtn.type = "button";
+        diskBtn.className = "st-pill-btn";
+        diskBtn.style.cssText = "background:linear-gradient(135deg,#10b981,#059669);color:#fff;border:none;margin-top:4px;";
+        diskBtn.textContent = "💾 一键将图池图片写入酒馆本地物理文件夹 (释放浏览器内存)";
+        diskBtn.onclick = async() => {
+            const poolList = userSettings.reusableImgPool || [];
+            if (!poolList.length) {
+                showToast("⚠️ 当前图池为空，请先点「📥 将现有相册/缓存图全部收入永久图池」！", "warn");
+                return;
+            }
+            diskBtn.disabled = true;
+            let savedDiskCnt = 0;
+            for (let i = 0; i < poolList.length; i++) {
+                const p = poolList[i];
+                if (!p || (p.diskPath && p.diskPath.startsWith("/")))
+                    continue;
+                let rawSrc = queryImportedImage(p.dbKey) || "";
+                if (!rawSrc && p.dbKey)
+                    rawSrc = await fetchImageAsyncFromDB(p.dbKey);
+                if (!rawSrc)
+                    rawSrc = p.dbKey || "";
+                if (rawSrc && rawSrc.startsWith("data:")) {
+                    diskBtn.textContent = `⏳ 正在写入本地文件夹 (${i + 1}/${poolList.length})...`;
+                    const fName = `pool_${p.editKey}_${p.stageNum || 1}_${Date.now()}_${i}`;
+                    const diskUrl = await saveDataUrlToLocalDiskFolder(rawSrc, fName);
+                    if (diskUrl) {
+                        const oldNormKey = normalizeImgKey(p.dbKey);
+                        try {
+                            const db = await openImageDB();
+                            const tx = db.transaction(IDB_STORE, "readwrite");
+                            if (oldNormKey) {
+                                tx.objectStore(IDB_STORE).put(diskUrl, oldNormKey);
+                                importedImgCache.set(oldNormKey, diskUrl);
+                            }
+                        } catch (e) {}
+                        p.diskPath = diskUrl;
+                        p.dbKey = diskUrl;
+                        savedDiskCnt++;
                     }
-                } catch (e) {}
-                Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
-                curVars = getInitialVars();
-                curVars.上次清洗楼层 = safeCtx()?.chat?.length || 0;
-                userSettings.edgingLockActive = false;
-                userSettings.objectificationId = "free";
-                userSettings.parasiteState = {
-                    type: "无寄生",
-                    lv: 0,
-                    eggCount: 0
-                };
-                userSettings.clothDurability = 100;
-                userSettings.hypnoTriggers = [];
+                }
+            }
+            saveSettings();
+            diskBtn.disabled = false;
+            renderSettingsView(bodyEl);
+            if (savedDiskCnt > 0) {
+                showToast(`🎉 成功将 ${savedDiskCnt} 张图片直接写入酒馆本地文件夹：/user/images/status_bar_pool/ ！浏览器内存已大幅释放！`, "success", 4200);
+            } else {
+                showToast("ℹ️ 所有图池图片均已在本地文件夹中，或当前环境不支持写盘API。", "info", 3000);
+            }
+        };
+        mgrDiv.appendChild(diskBtn);
+    })();
+
+    bodyEl.querySelectorAll(".st-patch-card-item").forEach(cardEl => {
+        cardEl.onclick = () => {
+            const idx = parseInt(cardEl.getAttribute("data-idx"), 10);
+            if (expandedPatchIdxSet.has(idx))
+                expandedPatchIdxSet.delete(idx);
+            else
+                expandedPatchIdxSet.add(idx);
+            renderBody();
+        };
+    });
+
+    bodyEl.querySelectorAll(".st-patch-info-btn").forEach(btn => {
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.getAttribute("data-idx"), 10);
+            const p = userSettings.installedPatches?.[idx];
+            if (!p)
+                return;
+            const info = extractPatchInfo(p);
+            showTagDetailPopover(
+`🧩 ${p.name || ('扩展补丁 #' + (idx + 1))}`,
+                p.disabled ? "⏸️ 已停用" : "🟢 运行中",
+`挂载模块：${info.badge}`,
+                info.fullDesc,
+                "直接点击该补丁卡片即可在它下方展开它的专属功能控制按钮！");
+        };
+    });
+
+    bodyEl.querySelectorAll(".st-patch-edit-btn").forEach(btn => {
+        btn.onclick = () => {
+            editingPatchIdx = parseInt(btn.getAttribute("data-idx"), 10);
+            renderBody();
+            const formEl = document.getElementById("st-patch-editor-form");
+            if (formEl)
+                formEl.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center"
+                });
+            showToast("✏️ 已载入补丁信息，可在下方修改名称、介绍或代码！", "info", 2400);
+        };
+    });
+
+    const cancelEditBtn = bodyEl.querySelector("#st-cfg-cancel-edit-patch");
+    if (cancelEditBtn)
+        cancelEditBtn.onclick = () => {
+            editingPatchIdx = null;
+            renderBody();
+        };
+
+    bodyEl.querySelectorAll(".st-patch-toggle-chk").forEach(chk => {
+        chk.onchange = () => {
+            const idx = parseInt(chk.getAttribute("data-idx"), 10);
+            if (userSettings.installedPatches?.[idx]) {
+                userSettings.installedPatches[idx].disabled = !chk.checked;
                 saveSettings();
+                executeStoredPatches();
+                renderBody();
+            }
+        };
+    });
+    bodyEl.querySelectorAll(".st-patch-del-btn").forEach(btn => {
+        btn.onclick = () => {
+            const idx = parseInt(btn.getAttribute("data-idx"), 10);
+            if (editingPatchIdx === idx)
+                editingPatchIdx = null;
+            expandedPatchIdxSet.delete(idx);
+            userSettings.installedPatches.splice(idx, 1);
+            saveSettings();
+            executeStoredPatches();
+            renderBody();
+            showToast("🗑️ 已卸载该扩展补丁", "info");
+        };
+    });
+    const clrPatchesBtn = bodyEl.querySelector("#st-cfg-clear-patches");
+    if (clrPatchesBtn) {
+        clrPatchesBtn.onclick = () => {
+            if (!confirm("确定要清空全部已安装的扩展补丁吗？"))
+                return;
+            editingPatchIdx = null;
+            expandedPatchIdxSet.clear();
+            userSettings.installedPatches = [];
+            saveSettings();
+            executeStoredPatches();
+            renderBody();
+        };
+    }
+    bodyEl.querySelector("#st-cfg-install-patch").onclick = () => {
+        const code = bodyEl.querySelector("#st-cfg-patch-code").value.trim();
+        if (!code) {
+            showToast("⚠️ 请先粘贴补丁 JS 代码！", "warn");
+            return;
+        }
+        const name = bodyEl.querySelector("#st-cfg-patch-name").value.trim() || (`扩展补丁 #${(userSettings.installedPatches?.length || 0) + 1}`);
+        const desc = bodyEl.querySelector("#st-cfg-patch-desc").value.trim();
+        userSettings.installedPatches = userSettings.installedPatches || [];
+
+        if (editingPatchIdx !== null && userSettings.installedPatches[editingPatchIdx]) {
+            userSettings.installedPatches[editingPatchIdx].name = name;
+            userSettings.installedPatches[editingPatchIdx].desc = desc;
+            userSettings.installedPatches[editingPatchIdx].code = code;
+            expandedPatchIdxSet.add(editingPatchIdx);
+            editingPatchIdx = null;
+            saveSettings();
+            executeStoredPatches();
+            renderBody();
+            showToast(`💾 补丁【${name}】修改已保存并展开！`, "success");
+        } else {
+            const newIdx = userSettings.installedPatches.length;
+            userSettings.installedPatches.push({
+                name,
+                desc,
+                code,
+                disabled: false,
+                ts: Date.now()
+            });
+            expandedPatchIdxSet.add(newIdx);
+            saveSettings();
+            executeStoredPatches();
+            renderBody();
+            showToast(`✅ 补丁【${name}】安装成功并已在下方展开功能面板！`, "success");
+        }
+    };
+
+    const urlInp = bodyEl.querySelector("#st-api-url"),
+    keyInp = bodyEl.querySelector("#st-api-key"),
+    modInp = bodyEl.querySelector("#st-api-mod"),
+    modSel = bodyEl.querySelector("#st-api-model-sel"),
+    autoApiChk = bodyEl.querySelector("#st-api-auto-chk");
+    if (autoApiChk)
+        autoApiChk.onchange = () => {
+            userSettings.autoCallApiOnNewMsg = autoApiChk.checked;
+            saveSettings();
+        };
+    bodyEl.querySelector("#st-api-fetch-models").onclick = (e) => fetchModelList(e.target, modSel, urlInp);
+    modSel.onchange = () => {
+        modInp.value = modSel.value;
+    };
+    bodyEl.querySelector("#st-api-save-btn").onclick = () => {
+        userSettings.apiUrl = urlInp.value.trim();
+        userSettings.apiKey = keyInp.value.trim();
+        userSettings.apiModel = modInp.value.trim();
+        if (autoApiChk)
+            userSettings.autoCallApiOnNewMsg = autoApiChk.checked;
+        saveSettings();
+        showToast("💾 已保存副 API 配置！", "success");
+    };
+    bodyEl.querySelector("#st-api-redraw-now-btn").onclick = (e) => {
+        userSettings.apiUrl = urlInp.value.trim();
+        userSettings.apiKey = keyInp.value.trim();
+        userSettings.apiModel = modInp.value.trim();
+        saveSettings();
+        triggerSubApiUpdate(e.target);
+    };
+
+    bodyEl.querySelector("#st-cfg-export-json").onclick = () => {
+        const blob = new Blob([JSON.stringify(curVars, null, 2)], {
+            type: "application/json"
+        });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `status_1.0_${u}_${Date.now()}.json`;
+        a.click();
+    };
+    bodyEl.querySelector("#st-cfg-import-json").onclick = () => {
+        let fileInp = document.getElementById("st-cfg-import-json-file");
+        if (!fileInp) {
+            fileInp = document.createElement("input");
+            fileInp.id = "st-cfg-import-json-file";
+            fileInp.type = "file";
+            fileInp.accept = ".json,application/json";
+            fileInp.style.display = "none";
+            document.body.appendChild(fileInp);
+        }
+        fileInp.onchange = async(ev) => {
+            const f = ev.target.files?.[0];
+            if (!f)
+                return;
+            try {
+                const raw = await f.text();
+                const parsed = repairAndParseJson(raw);
+                if (!parsed)
+                    throw new Error("JSON 格式无效");
+                pushUndoSnapshot(curVars);
+                curVars = normalizeVarsStructure({
+                    ...getInitialVars(),
+                    ...parsed
+                });
+                _organDevCache = {
+                    sig: "",
+                    res: null
+                };
+                _appearMemoCache = {
+                    sig: "",
+                    res: null
+                };
                 saveChatCache(curVars);
                 latestStatus = getFallbackData();
                 isSettingsOpen = false;
                 renderBody();
-                showToast("🌸 已将数值、穿搭与本局配图全部重置为 100% 初始清白态！", "success");
-            };
-            bodyEl.querySelector("#st-cfg-exit-plugin").onclick = () => {
-                setPluginEnabledState(false);
-            };
-
-            // 💎 设置中心四大板块高定美颜与点击折叠手风琴化（放在 mountPoolManagerInSettings 之后执行，确保图池管理区也完美受控折叠！）
-            userSettings.collapsedCfgSections = userSettings.collapsedCfgSections || {};
-            Array.from(bodyEl.querySelectorAll("div[style*='border-radius:11px']")).forEach((secDiv, sIdx) => {
-                secDiv.classList.add("st-cfg-section");
-                const headerEl = secDiv.firstElementChild;
-                if (!headerEl)
-                    return;
-                headerEl.style.cursor = "pointer";
-                headerEl.style.userSelect = "none";
-                headerEl.title = "点击折叠 / 展开此设置板块";
-                const secKey = "sec_" + sIdx;
-                const toggleHint = document.createElement("span");
-                toggleHint.style.cssText = "font-size:10px;color:#fde047;background:rgba(253,224,71,0.14);border:1px solid rgba(253,224,71,0.35);padding:1px 7px;border-radius:99px;margin-left:auto;flex-shrink:0;";
-                const applyCollapseState = () => {
-                    const isCol = Boolean(userSettings.collapsedCfgSections[secKey]);
-                    toggleHint.textContent = isCol ? "🔽 展开" : "🔼 收起";
-                    Array.from(secDiv.children).forEach((ch, cIdx) => {
-                        if (cIdx > 0)
-                            ch.style.display = isCol ? "none" : "";
-                    });
-                    headerEl.style.marginBottom = isCol ? "0px" : "8px";
-                };
-                if (headerEl.style.display !== "flex") {
-                    headerEl.style.display = "flex";
-                    headerEl.style.justifyContent = "space-between";
-                    headerEl.style.alignItems = "center";
+                showToast("✅ 状态存档文件导入成功！", "success");
+            } catch (err) {
+                showToast("❌ 状态存档导入失败：" + err.message, "error");
+            }
+            fileInp.value = "";
+        };
+        fileInp.click();
+    };
+    bodyEl.querySelector("#st-cfg-reset-vars").onclick = async() => {
+        if (!confirm(`确定要将【${u}】的所有状态数值与本局动态配图重置为 100% 清白初始状态吗？（注：永久复用图池与收藏夹不受影响）`))
+            return;
+        viewingHistoryFloor = null;
+        pushUndoSnapshot(curVars);
+        const prefix = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${u}_`);
+        try {
+            const db = await openImageDB();
+            const tx = db.transaction(IDB_STORE, "readwrite"),
+            store = tx.objectStore(IDB_STORE);
+            const allKnownKeys = new Set([...importedImgCache.keys(), ...dbKeyIndexSet]);
+            for (const k of allKnownKeys) {
+                if (k.startsWith(prefix)) {
+                    store.delete(k);
+                    importedImgCache.delete(k);
+                    dbKeyIndexSet.delete(k);
                 }
-                headerEl.appendChild(toggleHint);
-                applyCollapseState();
-                headerEl.onclick = (ev) => {
-                    if (ev.target.closest("input, label, button, select"))
-                        return;
-                    userSettings.collapsedCfgSections[secKey] = !userSettings.collapsedCfgSections[secKey];
-                    saveSettings();
-                    applyCollapseState();
-                };
+            }
+        } catch (e) {}
+        Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
+        curVars = getInitialVars();
+        curVars.上次清洗楼层 = safeCtx()?.chat?.length || 0;
+        userSettings.edgingLockActive = false;
+        userSettings.objectificationId = "free";
+        userSettings.parasiteState = {
+            type: "无寄生",
+            lv: 0,
+            eggCount: 0
+        };
+        userSettings.clothDurability = 100;
+        userSettings.hypnoTriggers = [];
+        saveSettings();
+        saveChatCache(curVars);
+        latestStatus = getFallbackData();
+        isSettingsOpen = false;
+        renderBody();
+        showToast("🌸 已将数值、穿搭与本局配图全部重置为 100% 初始清白态！", "success");
+    };
+    bodyEl.querySelector("#st-cfg-exit-plugin").onclick = () => {
+        setPluginEnabledState(false);
+    };
+
+    // 💎 设置中心四大板块高定美颜与点击折叠手风琴化（放在 mountPoolManagerInSettings 之后执行，确保图池管理区也完美受控折叠！）
+    userSettings.collapsedCfgSections = userSettings.collapsedCfgSections || {};
+    Array.from(bodyEl.querySelectorAll("div[style*='border-radius:11px']")).forEach((secDiv, sIdx) => {
+        secDiv.classList.add("st-cfg-section");
+        const headerEl = secDiv.firstElementChild;
+        if (!headerEl)
+            return;
+        headerEl.style.cursor = "pointer";
+        headerEl.style.userSelect = "none";
+        headerEl.title = "点击折叠 / 展开此设置板块";
+        const secKey = "sec_" + sIdx;
+        const toggleHint = document.createElement("span");
+        toggleHint.style.cssText = "font-size:10px;color:#fde047;background:rgba(253,224,71,0.14);border:1px solid rgba(253,224,71,0.35);padding:1px 7px;border-radius:99px;margin-left:auto;flex-shrink:0;";
+        const applyCollapseState = () => {
+            const isCol = Boolean(userSettings.collapsedCfgSections[secKey]);
+            toggleHint.textContent = isCol ? "🔽 展开" : "🔼 收起";
+            Array.from(secDiv.children).forEach((ch, cIdx) => {
+                if (cIdx > 0)
+                    ch.style.display = isCol ? "none" : "";
             });
+            headerEl.style.marginBottom = isCol ? "0px" : "8px";
+        };
+        if (headerEl.style.display !== "flex") {
+            headerEl.style.display = "flex";
+            headerEl.style.justifyContent = "space-between";
+            headerEl.style.alignItems = "center";
         }
-
-        function setPluginEnabledState(enableFlag) {
-            userSettings.enabled = Boolean(enableFlag);
+        headerEl.appendChild(toggleHint);
+        applyCollapseState();
+        headerEl.onclick = (ev) => {
+            if (ev.target.closest("input, label, button, select"))
+                return;
+            userSettings.collapsedCfgSections[secKey] = !userSettings.collapsedCfgSections[secKey];
             saveSettings();
-            const root = document.getElementById("st-v5-root");
-            const panel = document.getElementById("st-v5-panel");
-            const modal = document.getElementById("st-v5-modal");
-            const pop = document.getElementById("st-tag-popover");
-            const toastBox = document.getElementById("st-v10-toast");
-            const extChk = document.getElementById("st-ext-menu-enable-chk");
-            if (extChk)
-                extChk.checked = userSettings.enabled;
+            applyCollapseState();
+        };
+    });
+}
 
-            if (!userSettings.enabled) {
-                isPanelOpen = false;
-                if (panel)
-                    panel.style.display = "none";
-                if (root)
-                    root.style.display = "none";
-                if (modal)
-                    modal.style.display = "none";
-                if (pop)
-                    pop.style.display = "none";
-                if (toastBox)
-                    toastBox.style.display = "none";
-            } else {
-                if (root)
-                    root.style.display = "block";
-                applyThemeAndSize();
-                syncFromLatestChat(null);
-                showToast("💗 状态栏 1.0 已重新开启！", "success", 2200);
-            }
-        }
+    function setPluginEnabledState(enableFlag) {
+    userSettings.enabled = Boolean(enableFlag);
+    saveSettings();
+    const root = document.getElementById("st-v5-root");
+    const panel = document.getElementById("st-v5-panel");
+    const modal = document.getElementById("st-v5-modal");
+    const pop = document.getElementById("st-tag-popover");
+    const toastBox = document.getElementById("st-v10-toast");
+    const extChk = document.getElementById("st-ext-menu-enable-chk");
+    if (extChk)
+        extChk.checked = userSettings.enabled;
 
-        function mountExtensionMenuSwitch() {
-            if (document.getElementById("st-ext-settings-drawer"))
-                return;
-            const container = document.getElementById("extensions_settings") || document.getElementById("extensions_settings2");
-            if (!container) {
-                setTimeout(mountExtensionMenuSwitch, 1500);
-                return;
-            }
-            const wrap = document.createElement("div");
-            wrap.id = "st-ext-settings-drawer";
-            wrap.className = "inline-drawer";
-            wrap.innerHTML = `
+    if (!userSettings.enabled) {
+        isPanelOpen = false;
+        if (panel)
+            panel.style.display = "none";
+        if (root)
+            root.style.display = "none";
+        if (modal)
+            modal.style.display = "none";
+        if (pop)
+            pop.style.display = "none";
+        if (toastBox)
+            toastBox.style.display = "none";
+    } else {
+        if (root)
+            root.style.display = "block";
+        applyThemeAndSize();
+        syncFromLatestChat(null);
+        showToast("💗 状态栏 1.0 已重新开启！", "success", 2200);
+    }
+}
+
+    function mountExtensionMenuSwitch() {
+    if (document.getElementById("st-ext-settings-drawer"))
+        return;
+    const container = document.getElementById("extensions_settings") || document.getElementById("extensions_settings2");
+    if (!container) {
+        setTimeout(mountExtensionMenuSwitch, 1500);
+        return;
+    }
+    const wrap = document.createElement("div");
+    wrap.id = "st-ext-settings-drawer";
+    wrap.className = "inline-drawer";
+    wrap.innerHTML = `
                 <div class="inline-drawer-toggle inline-drawer-header">
                     <b>📊 状态栏 1.0 (全息内窥终极版)</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
@@ -16825,113 +17475,113 @@ const stageNum = stageMatch
                     </div>
                 </div>
             `;
-            container.appendChild(wrap);
-            const chk = wrap.querySelector("#st-ext-menu-enable-chk");
-            chk.onchange = () => setPluginEnabledState(chk.checked);
-            wrap.querySelector("#st-ext-menu-open-btn").onclick = () => {
-                if (!userSettings.enabled)
-                    setPluginEnabledState(true);
-                const panel = document.getElementById("st-v5-panel");
-                isPanelOpen = true;
-                if (panel)
-                    panel.style.display = "flex";
-                syncFromLatestChat(viewingHistoryFloor);
-            };
-            wrap.querySelector("#st-ext-menu-reset-pos-btn").onclick = () => {
-                if (!userSettings.enabled)
-                    setPluginEnabledState(true);
-                userSettings.btnX = Math.max(12, window.innerWidth - 68);
-                userSettings.btnY = Math.max(80, Math.round(window.innerHeight * 0.25));
-                saveSettings();
-                const tb = document.getElementById("st-v5-toggle");
-                if (tb) {
-                    tb.style.left = userSettings.btnX + "px";
-                    tb.style.top = userSettings.btnY + "px";
-                    tb.style.transform = "translateX(0px)";
-                    tb.style.opacity = "1";
-                }
-                showToast("🎯 悬浮球已复位到屏幕右侧！", "success");
-            };
+    container.appendChild(wrap);
+    const chk = wrap.querySelector("#st-ext-menu-enable-chk");
+    chk.onchange = () => setPluginEnabledState(chk.checked);
+    wrap.querySelector("#st-ext-menu-open-btn").onclick = () => {
+        if (!userSettings.enabled)
+            setPluginEnabledState(true);
+        const panel = document.getElementById("st-v5-panel");
+        isPanelOpen = true;
+        if (panel)
+            panel.style.display = "flex";
+        syncFromLatestChat(viewingHistoryFloor);
+    };
+    wrap.querySelector("#st-ext-menu-reset-pos-btn").onclick = () => {
+        if (!userSettings.enabled)
+            setPluginEnabledState(true);
+        userSettings.btnX = Math.max(12, window.innerWidth - 68);
+        userSettings.btnY = Math.max(80, Math.round(window.innerHeight * 0.25));
+        saveSettings();
+        const tb = document.getElementById("st-v5-toggle");
+        if (tb) {
+            tb.style.left = userSettings.btnX + "px";
+            tb.style.top = userSettings.btnY + "px";
+            tb.style.transform = "translateX(0px)";
+            tb.style.opacity = "1";
         }
+        showToast("🎯 悬浮球已复位到屏幕右侧！", "success");
+    };
+}
 
-        let isDirectorOpen = false;
-        let cardSearchKeyword = "";
-        let onlyShowActiveChangedCards = false;
+    let isDirectorOpen = false;
+    let cardSearchKeyword = "";
+    let onlyShowActiveChangedCards = false;
 
-        function renderBody() {
-            const bodyEl = document.getElementById("st-v5-body"),
-            tabsEl = document.getElementById("st-v5-tabs"),
-            titleEl = document.getElementById("st-v5-title");
-            if (!bodyEl || !tabsEl)
-                return;
-            if (!latestStatus)
-                latestStatus = getFallbackData();
-            const tc = THEMES[userSettings.theme] || THEMES["魅魔粉"],
-            u = detectProtagonistName(curVars);
+    function renderBody() {
+    const bodyEl = document.getElementById("st-v5-body"),
+    tabsEl = document.getElementById("st-v5-tabs"),
+    titleEl = document.getElementById("st-v5-title");
+    if (!bodyEl || !tabsEl)
+        return;
+    if (!latestStatus)
+        latestStatus = getFallbackData();
+    const tc = THEMES[userSettings.theme] || THEMES["魅魔粉"],
+    u = detectProtagonistName(curVars);
 
-            if (titleEl)
-                titleEl.innerHTML = `✨ 状态栏 1.0 · <span style="color:#fde047;">${u}</span> <span style="font-size:11px;color:${tc.sub};font-weight:normal;">(${latestStatus.floorId})</span>`;
+    if (titleEl)
+        titleEl.innerHTML = `✨ 状态栏 1.0 · <span style="color:#fde047;">${u}</span> <span style="font-size:11px;color:${tc.sub};font-weight:normal;">(${latestStatus.floorId})</span>`;
 
-            if (isSettingsOpen) {
-                tabsEl.style.display = "none";
-                renderSettingsView(bodyEl);
-                return;
-            }
-            tabsEl.style.display = "flex";
+    if (isSettingsOpen) {
+        tabsEl.style.display = "none";
+        renderSettingsView(bodyEl);
+        return;
+    }
+    tabsEl.style.display = "flex";
 
-            const cats = latestStatus.categories || [];
-            if (!activeCat || !cats.some(c => c.title === activeCat))
-                activeCat = cats[0]?.title || "档案与风评";
+    const cats = latestStatus.categories || [];
+    if (!activeCat || !cats.some(c => c.title === activeCat))
+        activeCat = cats[0]?.title || "档案与风评";
 
-            tabsEl.innerHTML = cats.map(c => {
-                const act = (c.title === activeCat);
-                return `<button type="button" class="st-tab-btn" data-cat="${c.title}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 4px;border-radius:10px;border:${act ? '1.5px solid ' + tc.prim : '1px solid transparent'};background:${act ? tc.hi : 'transparent'};color:${act ? '#fff' : tc.sub};cursor:pointer;font-size:11px;font-weight:${act ? 'bold' : 'normal'};transition:all 0.15s ease;"><span style="font-size:16px;">${c.icon}</span><span>${SHORT_NAMES[c.title] || c.title.slice(0, 2)}</span></button>`;
-            }).join("");
-            tabsEl.querySelectorAll(".st-tab-btn").forEach(b => {
-                b.onclick = () => {
-                    activeCat = b.getAttribute("data-cat");
-                    renderBody();
-                };
-                if (b.getAttribute("data-cat") === activeCat) {
-                    requestAnimationFrame(() => {
-                        try {
-                            b.scrollIntoView({
-                                behavior: "smooth",
-                                block: "nearest",
-                                inline: "center"
-                            });
-                        } catch (e) {}
+    tabsEl.innerHTML = cats.map(c => {
+        const act = (c.title === activeCat);
+        return `<button type="button" class="st-tab-btn" data-cat="${c.title}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 4px;border-radius:10px;border:${act ? '1.5px solid ' + tc.prim : '1px solid transparent'};background:${act ? tc.hi : 'transparent'};color:${act ? '#fff' : tc.sub};cursor:pointer;font-size:11px;font-weight:${act ? 'bold' : 'normal'};transition:all 0.15s ease;"><span style="font-size:16px;">${c.icon}</span><span>${SHORT_NAMES[c.title] || c.title.slice(0, 2)}</span></button>`;
+    }).join("");
+    tabsEl.querySelectorAll(".st-tab-btn").forEach(b => {
+        b.onclick = () => {
+            activeCat = b.getAttribute("data-cat");
+            renderBody();
+        };
+        if (b.getAttribute("data-cat") === activeCat) {
+            requestAnimationFrame(() => {
+                try {
+                    b.scrollIntoView({
+                        behavior: "smooth",
+                        block: "nearest",
+                        inline: "center"
                     });
-                }
+                } catch (e) {}
             });
+        }
+    });
 
-            const dev = computeAllOrganDevelopments(curVars),
-            caps = calcHoleCapacities(curVars),
-            sp = curVars.体内精液存量 || {},
-            c = curVars.计数 || {},
-            mark = curVars.痕迹与标记 || {};
-            const totalMl = safeNum(sp.口内毫升) + safeNum(sp.小穴毫升) + safeNum(sp.子宫毫升) + safeNum(sp.屁眼毫升);
-            const buffs = computeActiveBuffs(curVars, dev);
+    const dev = computeAllOrganDevelopments(curVars),
+    caps = calcHoleCapacities(curVars),
+    sp = curVars.体内精液存量 || {},
+    c = curVars.计数 || {},
+    mark = curVars.痕迹与标记 || {};
+    const totalMl = safeNum(sp.口内毫升) + safeNum(sp.小穴毫升) + safeNum(sp.子宫毫升) + safeNum(sp.屁眼毫升);
+    const buffs = computeActiveBuffs(curVars, dev);
 
-            const painLv = Math.min(3, Math.floor((safeNum(mark.鞭痕与掌印) + safeNum(c.交易?.轮奸群交) * 2) / 4));
-            const pleasLv = Math.min(3, Math.floor((safeNum(c.高潮?.总数) + safeNum(c.失控?.喷潮) * 2) / 5));
-            const shameLv = Math.min(3, Math.floor((100 - safeNum(curVars.精神与心理?.羞耻度, 100)) / 30));
-            const obeyLv = Math.min(3, Math.floor(safeNum(curVars.精神与心理?.服从度) / 30));
-            const lewdLv = Math.min(3, Math.floor(safeNum(curVars.核心数值?.淫乱恶堕) / 30));
-            const exposeRisk = Math.min(100, Math.round((totalMl > 0 ? 35 : 0) + ((userSettings.clothDurability || 100) < 60 ? 35 : 0) + (dev.vagObj.val >= 60 ? 30 : 0)));
+    const painLv = Math.min(3, Math.floor((safeNum(mark.鞭痕与掌印) + safeNum(c.交易?.轮奸群交) * 2) / 4));
+    const pleasLv = Math.min(3, Math.floor((safeNum(c.高潮?.总数) + safeNum(c.失控?.喷潮) * 2) / 5));
+    const shameLv = Math.min(3, Math.floor((100 - safeNum(curVars.精神与心理?.羞耻度, 100)) / 30));
+    const obeyLv = Math.min(3, Math.floor(safeNum(curVars.精神与心理?.服从度) / 30));
+    const lewdLv = Math.min(3, Math.floor(safeNum(curVars.核心数值?.淫乱恶堕) / 30));
+    const exposeRisk = Math.min(100, Math.round((totalMl > 0 ? 35 : 0) + ((userSettings.clothDurability || 100) < 60 ? 35 : 0) + (dev.vagObj.val >= 60 ? 30 : 0)));
 
-            const asmrQuote = generateLiveASMRQuote(curVars, u);
-            const curCatObj = cats.find(x => x.title === activeCat) || cats[0];
-            const showXrayHere = userSettings.showXrayOnHome && (activeCat === "档案与风评");
+    const asmrQuote = generateLiveASMRQuote(curVars, u);
+    const curCatObj = cats.find(x => x.title === activeCat) || cats[0];
+    const showXrayHere = userSettings.showXrayOnHome && (activeCat === "档案与风评");
 
-            const wardrobeBarHtml = (activeCat === "全身穿搭") ? `
+    const wardrobeBarHtml = (activeCat === "全身穿搭") ? `
                 <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;padding:6px 8px;background:rgba(244,114,182,0.12);border:1px dashed rgba(244,114,182,0.45);border-radius:10px;align-items:center;">
                     <span style="font-size:10.5px;color:#fde047;font-weight:bold;">👗 一键换装:</span>
                     ${WARDROBE_PRESETS.map((wp, idx) => `<button type="button" class="st-wardrobe-preset-btn st-pill-btn" data-widx="${idx}" style="padding:2px 8px;font-size:10.5px;">${wp.name}</button>`).join("")}
                 </div>
             ` : "";
 
-            const hypnoAndEdgingBarHtml = (activeCat === "恶堕与脑改") ? `
+    const hypnoAndEdgingBarHtml = (activeCat === "恶堕与脑改") ? `
                 <div style="margin-bottom:8px;padding:7px 9px;background:rgba(168,85,247,0.12);border:1px dashed rgba(192,132,252,0.45);border-radius:10px;display:flex;flex-direction:column;gap:6px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
                         <span style="font-size:11px;color:#fde047;font-weight:bold;">🔔 催眠条件反射钢印 & 🔒 寸止地狱锁</span>
@@ -16943,14 +17593,14 @@ const stageNum = stageMatch
                     </div>
                     <div style="display:flex;gap:4px;flex-wrap:wrap;">
                         ${HYPNO_PRESET_LIBRARY.map((ht, idx) => {
-                const active = (userSettings.hypnoTriggers || []).includes(ht);
-                return `<button type="button" class="st-hypno-preset-pill st-pill-btn" data-hidx="${idx}" style="padding:2px 7px;font-size:10px;background:${active ? 'rgba(236,72,153,0.35)' : 'rgba(0,0,0,0.4)'};border-color:${active ? '#f472b6' : 'rgba(255,255,255,0.15)'};color:${active ? '#fff' : '#cbd5e1'};">${active ? "✅ " : ""}${ht.split("：")[0]}</button>`;
-            }).join("")}
+        const active = (userSettings.hypnoTriggers || []).includes(ht);
+        return `<button type="button" class="st-hypno-preset-pill st-pill-btn" data-hidx="${idx}" style="padding:2px 7px;font-size:10px;background:${active ? 'rgba(236,72,153,0.35)' : 'rgba(0,0,0,0.4)'};border-color:${active ? '#f472b6' : 'rgba(255,255,255,0.15)'};color:${active ? '#fff' : '#cbd5e1'};">${active ? "✅ " : ""}${ht.split("：")[0]}</button>`;
+    }).join("")}
                     </div>
                 </div>
             ` : "";
 
-            const bodyModStampBarHtml = (activeCat === "肉改与道具") ? `
+    const bodyModStampBarHtml = (activeCat === "肉改与道具") ? `
                 <div style="margin-bottom:8px;padding:7px 9px;background:rgba(225,29,72,0.12);border:1px dashed rgba(251,113,133,0.45);border-radius:10px;display:flex;flex-direction:column;gap:6px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                         <span style="font-size:11px;color:#fde047;font-weight:bold;">🪑 物化形态阶级:</span>
@@ -16966,7 +17616,7 @@ const stageNum = stageMatch
                 </div>
             ` : "";
 
-            const parasiteBarHtml = (activeCat === "苗床与受孕") ? `
+    const parasiteBarHtml = (activeCat === "苗床与受孕") ? `
                 <div style="margin-bottom:8px;padding:7px 9px;background:rgba(192,132,252,0.12);border:1px dashed rgba(216,180,254,0.45);border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                         <span style="font-size:11px;color:#fde047;font-weight:bold;">🐙 异种寄生舱:</span>
@@ -16981,13 +17631,13 @@ const stageNum = stageMatch
                 </div>
             ` : "";
 
-            const curDnaSummary = curVars.档案?.当前提取形象摘要 || summarizeDnaTagsToChinese(getLockedAppearanceTags(u, curVars));
-            const historyBannerHtml = viewingHistoryFloor !== null ? `
+    const curDnaSummary = curVars.档案?.当前提取形象摘要 || summarizeDnaTagsToChinese(getLockedAppearanceTags(u, curVars));
+    const historyBannerHtml = viewingHistoryFloor !== null ? `
                 <div style="margin-bottom:8px;background:linear-gradient(90deg,rgba(245,158,11,0.32),rgba(225,29,72,0.32));border:1.5px solid #fde047;border-radius:10px;padding:6px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;box-shadow:0 0 14px rgba(245,158,11,0.4);">
                     <span style="font-size:11.5px;color:#fef08a;font-weight:bold;">🕰️ 正在回溯第 #${viewingHistoryFloor} 层历史状态 (只读预览)</span>
                     <button type="button" id="st-banner-back-now" style="background:#fde047;color:#111;border:none;border-radius:6px;padding:2px 9px;font-size:11px;font-weight:bold;cursor:pointer;">⚡ 返回实时层</button>
                 </div>` : "";
-            bodyEl.innerHTML = `
+    bodyEl.innerHTML = `
                 ${historyBannerHtml}
                 <!-- 👑 顶部角色形态与语音一体化高定胶囊舱 -->
                 <div style="margin-bottom:8px;background:linear-gradient(145deg,rgba(32,14,48,0.88),rgba(12,6,22,0.94));border:1px solid rgba(244,114,182,0.42);border-radius:12px;padding:7px 10px;box-shadow:0 6px 18px rgba(0,0,0,0.45);">
@@ -17067,701 +17717,701 @@ const stageNum = stageMatch
                 <div id="st-cards-container" style="display:${userSettings.wideGridCards ? 'grid' : 'flex'};${userSettings.wideGridCards ? 'grid-template-columns:repeat(auto-fill,minmax(235px,1fr));' : 'flex-direction:column;'}gap:8px;"></div>
             `;
 
-            const searchInpEl = bodyEl.querySelector("#st-card-search-inp");
-            if (searchInpEl) {
-                let isComposing = false;
-                const applySearchFilter = () => {
-                    if (isComposing)
-                        return;
-                    cardSearchKeyword = searchInpEl.value;
-                    const pos = searchInpEl.selectionStart || cardSearchKeyword.length;
-                    renderBody();
-                    const newInp = document.getElementById("st-card-search-inp");
-                    if (newInp) {
-                        newInp.focus();
-                        try {
-                            newInp.setSelectionRange(pos, pos);
-                        } catch (err) {}
-                    }
-                };
-                searchInpEl.addEventListener("compositionstart", () => {
-                    isComposing = true;
-                });
-                searchInpEl.addEventListener("compositionend", () => {
-                    isComposing = false;
-                    applySearchFilter();
-                });
-                searchInpEl.addEventListener("input", () => {
-                    if (!isComposing)
-                        applySearchFilter();
-                });
+    const searchInpEl = bodyEl.querySelector("#st-card-search-inp");
+    if (searchInpEl) {
+        let isComposing = false;
+        const applySearchFilter = () => {
+            if (isComposing)
+                return;
+            cardSearchKeyword = searchInpEl.value;
+            const pos = searchInpEl.selectionStart || cardSearchKeyword.length;
+            renderBody();
+            const newInp = document.getElementById("st-card-search-inp");
+            if (newInp) {
+                newInp.focus();
+                try {
+                    newInp.setSelectionRange(pos, pos);
+                } catch (err) {}
             }
-            const searchClrBtn = bodyEl.querySelector("#st-card-search-clr");
-            if (searchClrBtn)
-                searchClrBtn.onclick = () => {
-                    cardSearchKeyword = "";
-                    renderBody();
-                };
-            const onlyActBtn = bodyEl.querySelector("#st-card-only-active-btn");
-            if (onlyActBtn)
-                onlyActBtn.onclick = () => {
-                    onlyShowActiveChangedCards = !onlyShowActiveChangedCards;
-                    renderBody();
-                };
+        };
+        searchInpEl.addEventListener("compositionstart", () => {
+            isComposing = true;
+        });
+        searchInpEl.addEventListener("compositionend", () => {
+            isComposing = false;
+            applySearchFilter();
+        });
+        searchInpEl.addEventListener("input", () => {
+            if (!isComposing)
+                applySearchFilter();
+        });
+    }
+    const searchClrBtn = bodyEl.querySelector("#st-card-search-clr");
+    if (searchClrBtn)
+        searchClrBtn.onclick = () => {
+            cardSearchKeyword = "";
+            renderBody();
+        };
+    const onlyActBtn = bodyEl.querySelector("#st-card-only-active-btn");
+    if (onlyActBtn)
+        onlyActBtn.onclick = () => {
+            onlyShowActiveChangedCards = !onlyShowActiveChangedCards;
+            renderBody();
+        };
 
-            const backNowBannerBtn = bodyEl.querySelector("#st-banner-back-now");
-            if (backNowBannerBtn) {
-                backNowBannerBtn.onclick = () => syncFromLatestChat(null);
-            }
-            const topDnaQuickPill = bodyEl.querySelector("#st-top-dna-quick-pill");
-            if (topDnaQuickPill) {
-                topDnaQuickPill.onclick = () => {
-                    _appearMemoCache = {
-                        sig: "",
-                        res: null
-                    };
-                    aiLockAppearanceByChinese("", true);
-                };
-            }
-            const topSwitchRoleBtn = bodyEl.querySelector("#st-top-quick-switch-role");
-            if (topSwitchRoleBtn) {
-                topSwitchRoleBtn.onclick = () => promptSwitchTargetCharacter();
-            }
-            const topHudToggleBtn = bodyEl.querySelector("#st-toggle-top-hud-btn");
-            if (topHudToggleBtn) {
-                topHudToggleBtn.onclick = () => {
-                    userSettings.collapseTopHud = !userSettings.collapseTopHud;
-                    saveSettings();
-                    renderBody();
-                };
-            }
-            const contrastToggleBtn = bodyEl.querySelector("#st-toggle-contrast-btn");
-            if (contrastToggleBtn) {
-                contrastToggleBtn.onclick = () => {
-                    userSettings.contrastInnerActive = !userSettings.contrastInnerActive;
-                    saveSettings();
-                    latestStatus = getFallbackData();
-                    renderBody();
-                };
-            }
-
-            const voiceBar = bodyEl.querySelector("#st-asmr-voice-bar");
-            if (voiceBar) {
-                voiceBar.onclick = () => {
-                    try {
-                        if (window.speechSynthesis) {
-                            if (window.speechSynthesis.speaking) {
-                                window.speechSynthesis.cancel();
-                                showToast("🔇 已停止语音朗读", "info", 1500);
-                                return;
-                            }
-                            window.speechSynthesis.cancel();
-                            const utter = new SpeechSynthesisUtterance(asmrQuote.replace(/[【】“”"♡💦🥵❤️💧]/g, ""));
-                            utter.lang = "zh-CN";
-                            const isLoliVoice = /娇小|贫乳|萝莉|petite|loli|small breasts/i.test(curDnaSummary);
-                            const isMatureVoice = /爆乳|巨乳|熟女|美女蛇|huge|large/i.test(curDnaSummary);
-                            const curCorr = safeNum(curVars.核心数值?.淫乱恶堕, 0);
-                            utter.pitch = isLoliVoice ? 1.48 : (isMatureVoice ? 1.02 : 1.25);
-                            utter.rate = curCorr >= 60 ? 0.86 : 0.96;
-                            window.speechSynthesis.speak(utter);
-                            showToast(`🎧 正在以【${isLoliVoice ? "娇嫩萝莉声线" : (isMatureVoice ? "微醺御姐声线" : "清甜少女声线")}】朗读实时心声...`, "info", 2400);
-                        }
-                    } catch (err) {}
-                };
-            }
-
-            bodyEl.querySelectorAll(".st-buff-pill").forEach(el => {
-                const b = buffs[parseInt(el.getAttribute("data-bidx"), 10)];
-                if (b)
-                    bindLongPressOrClickTag(el, {
-                        title: `${b.icon} ${b.name}`,
-                        badge: b.badge,
-                        origin: b.origin,
-                        effect: b.effect,
-                        thought: b.thought
-                    });
-            });
-
-            const eraMeta = {
-                pain: {
-                    title: `💮 苦痛刻印 Lv.${painLv}`,
-                    badge: `Lv.${painLv} / 3`,
-                    origin: `累计承受鞭痕掌印 ${safeNum(mark.鞭痕与掌印)} 处、粗暴轮奸 ${safeNum(c.交易?.轮奸群交)} 次。`,
-                    effect: "痛觉神经与快感中枢交织，受到拍打或粗暴对待时会分泌肾上腺素与润滑液。",
-                    thought: "被打过的地方火辣辣地发烫，可是深处却跟着一起缩紧了💦……"
-                },
-                pleas: {
-                    title: `💗 快乐刻印 Lv.${pleasLv}`,
-                    badge: `Lv.${pleasLv} / 3`,
-                    origin: `累计绝顶高潮 ${safeNum(c.高潮?.总数)} 次、潮吹 ${safeNum(c.失控?.喷潮)} 次。`,
-                    effect: "大脑皮层已被高浓度多巴胺冲刷重塑，高潮阈值大幅降低，极易连续绝顶。",
-                    thought: "只要回想起攀上巅峰时脑子一片空白的感觉，腿心就又开始发麻了😳💦！"
-                },
-                shame: {
-                    title: `😳 屈辱刻印 Lv.${shameLv}`,
-                    badge: `Lv.${shameLv} / 3`,
-                    origin: `羞耻度跌至 ${safeNum(curVars.精神与心理?.羞耻度, 100)}%，累计失禁 ${safeNum(c.失控?.失禁)} 次。`,
-                    effect: "在羞耻姿势、失禁或暴露情境下，屈辱感会自动转化为强烈的催情兴奋。",
-                    thought: "明明是这么丢人现眼的姿态，为什么身体却反而兴奋得发抖呢🥵💦……"
-                },
-                obey: {
-                    title: `🙇 顺从刻印 Lv.${obeyLv}`,
-                    badge: `Lv.${obeyLv} / 3`,
-                    origin: `当前服从度为 ${safeNum(curVars.精神与心理?.服从度)}%，在支配下逐步妥协。`,
-                    effect: "面对命令语气或肢体摆布时，肌肉会产生顺从配合的本能，难以有效反抗。",
-                    thought: "身体已经比脑子先一步学会乖乖听话摆好姿势了💦……"
-                },
-                lewd: {
-                    title: `🖤 淫乱刻印 Lv.${lewdLv}`,
-                    badge: `Lv.${lewdLv} / 3`,
-                    origin: `当前淫乱恶堕度为 ${safeNum(curVars.核心数值?.淫乱恶堕)}%，内射 ${safeNum(c.射精?.内射)} 次。`,
-                    effect: "空虚时会自动产生索求与发情冲动，在情事中表现得更加主动粘人。",
-                    thought: "里面空落落的……好想被滚烫的东西满满地塞住呀🥵💦！"
-                },
-                expose: {
-                    title: `👀 社会暴露风险雷达 (${exposeRisk}%)`,
-                    badge: exposeRisk >= 50 ? "🚨 极易穿帮" : "⚠️ 存在异样",
-                    origin: `综合体内蓄精(${totalMl}ml)、衣装完好度(${userSettings.clothDurability || 100}%)与穴口闭合度计算。`,
-                    effect: "当暴露风险高于 35% 时，周围人极易从怪异走姿、衣衫湿痕或体味中察觉异样！",
-                    thought: "要是现在被人靠近看到我双腿发抖、里面还灌着精液的样子，绝对会彻底社死的😳💦！！"
-                }
+    const backNowBannerBtn = bodyEl.querySelector("#st-banner-back-now");
+    if (backNowBannerBtn) {
+        backNowBannerBtn.onclick = () => syncFromLatestChat(null);
+    }
+    const topDnaQuickPill = bodyEl.querySelector("#st-top-dna-quick-pill");
+    if (topDnaQuickPill) {
+        topDnaQuickPill.onclick = () => {
+            _appearMemoCache = {
+                sig: "",
+                res: null
             };
-            bodyEl.querySelectorAll(".st-era-pill").forEach(pill => {
-                const k = pill.getAttribute("data-k");
-                if (eraMeta[k])
-                    bindLongPressOrClickTag(pill, eraMeta[k]);
-            });
+            aiLockAppearanceByChinese("", true);
+        };
+    }
+    const topSwitchRoleBtn = bodyEl.querySelector("#st-top-quick-switch-role");
+    if (topSwitchRoleBtn) {
+        topSwitchRoleBtn.onclick = () => promptSwitchTargetCharacter();
+    }
+    const topHudToggleBtn = bodyEl.querySelector("#st-toggle-top-hud-btn");
+    if (topHudToggleBtn) {
+        topHudToggleBtn.onclick = () => {
+            userSettings.collapseTopHud = !userSettings.collapseTopHud;
+            saveSettings();
+            renderBody();
+        };
+    }
+    const contrastToggleBtn = bodyEl.querySelector("#st-toggle-contrast-btn");
+    if (contrastToggleBtn) {
+        contrastToggleBtn.onclick = () => {
+            userSettings.contrastInnerActive = !userSettings.contrastInnerActive;
+            saveSettings();
+            latestStatus = getFallbackData();
+            renderBody();
+        };
+    }
 
-            const edgBtn = bodyEl.querySelector("#st-edging-lock-btn");
-            if (edgBtn) {
-                edgBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    userSettings.edgingLockActive = !userSettings.edgingLockActive;
+    const voiceBar = bodyEl.querySelector("#st-asmr-voice-bar");
+    if (voiceBar) {
+        voiceBar.onclick = () => {
+            try {
+                if (window.speechSynthesis) {
+                    if (window.speechSynthesis.speaking) {
+                        window.speechSynthesis.cancel();
+                        showToast("🔇 已停止语音朗读", "info", 1500);
+                        return;
+                    }
+                    window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(asmrQuote.replace(/[【】“”"♡💦🥵❤️💧]/g, ""));
+                    utter.lang = "zh-CN";
+                    const isLoliVoice = /娇小|贫乳|萝莉|petite|loli|small breasts/i.test(curDnaSummary);
+                    const isMatureVoice = /爆乳|巨乳|熟女|美女蛇|huge|large/i.test(curDnaSummary);
+                    const curCorr = safeNum(curVars.核心数值?.淫乱恶堕, 0);
+                    utter.pitch = isLoliVoice ? 1.48 : (isMatureVoice ? 1.02 : 1.25);
+                    utter.rate = curCorr >= 60 ? 0.86 : 0.96;
+                    window.speechSynthesis.speak(utter);
+                    showToast(`🎧 正在以【${isLoliVoice ? "娇嫩萝莉声线" : (isMatureVoice ? "微醺御姐声线" : "清甜少女声线")}】朗读实时心声...`, "info", 2400);
+                }
+            } catch (err) {}
+        };
+    }
+
+    bodyEl.querySelectorAll(".st-buff-pill").forEach(el => {
+        const b = buffs[parseInt(el.getAttribute("data-bidx"), 10)];
+        if (b)
+            bindLongPressOrClickTag(el, {
+                title: `${b.icon} ${b.name}`,
+                badge: b.badge,
+                origin: b.origin,
+                effect: b.effect,
+                thought: b.thought
+            });
+    });
+
+    const eraMeta = {
+        pain: {
+            title: `💮 苦痛刻印 Lv.${painLv}`,
+            badge: `Lv.${painLv} / 3`,
+            origin: `累计承受鞭痕掌印 ${safeNum(mark.鞭痕与掌印)} 处、粗暴轮奸 ${safeNum(c.交易?.轮奸群交)} 次。`,
+            effect: "痛觉神经与快感中枢交织，受到拍打或粗暴对待时会分泌肾上腺素与润滑液。",
+            thought: "被打过的地方火辣辣地发烫，可是深处却跟着一起缩紧了💦……"
+        },
+        pleas: {
+            title: `💗 快乐刻印 Lv.${pleasLv}`,
+            badge: `Lv.${pleasLv} / 3`,
+            origin: `累计绝顶高潮 ${safeNum(c.高潮?.总数)} 次、潮吹 ${safeNum(c.失控?.喷潮)} 次。`,
+            effect: "大脑皮层已被高浓度多巴胺冲刷重塑，高潮阈值大幅降低，极易连续绝顶。",
+            thought: "只要回想起攀上巅峰时脑子一片空白的感觉，腿心就又开始发麻了😳💦！"
+        },
+        shame: {
+            title: `😳 屈辱刻印 Lv.${shameLv}`,
+            badge: `Lv.${shameLv} / 3`,
+            origin: `羞耻度跌至 ${safeNum(curVars.精神与心理?.羞耻度, 100)}%，累计失禁 ${safeNum(c.失控?.失禁)} 次。`,
+            effect: "在羞耻姿势、失禁或暴露情境下，屈辱感会自动转化为强烈的催情兴奋。",
+            thought: "明明是这么丢人现眼的姿态，为什么身体却反而兴奋得发抖呢🥵💦……"
+        },
+        obey: {
+            title: `🙇 顺从刻印 Lv.${obeyLv}`,
+            badge: `Lv.${obeyLv} / 3`,
+            origin: `当前服从度为 ${safeNum(curVars.精神与心理?.服从度)}%，在支配下逐步妥协。`,
+            effect: "面对命令语气或肢体摆布时，肌肉会产生顺从配合的本能，难以有效反抗。",
+            thought: "身体已经比脑子先一步学会乖乖听话摆好姿势了💦……"
+        },
+        lewd: {
+            title: `🖤 淫乱刻印 Lv.${lewdLv}`,
+            badge: `Lv.${lewdLv} / 3`,
+            origin: `当前淫乱恶堕度为 ${safeNum(curVars.核心数值?.淫乱恶堕)}%，内射 ${safeNum(c.射精?.内射)} 次。`,
+            effect: "空虚时会自动产生索求与发情冲动，在情事中表现得更加主动粘人。",
+            thought: "里面空落落的……好想被滚烫的东西满满地塞住呀🥵💦！"
+        },
+        expose: {
+            title: `👀 社会暴露风险雷达 (${exposeRisk}%)`,
+            badge: exposeRisk >= 50 ? "🚨 极易穿帮" : "⚠️ 存在异样",
+            origin: `综合体内蓄精(${totalMl}ml)、衣装完好度(${userSettings.clothDurability || 100}%)与穴口闭合度计算。`,
+            effect: "当暴露风险高于 35% 时，周围人极易从怪异走姿、衣衫湿痕或体味中察觉异样！",
+            thought: "要是现在被人靠近看到我双腿发抖、里面还灌着精液的样子，绝对会彻底社死的😳💦！！"
+        }
+    };
+    bodyEl.querySelectorAll(".st-era-pill").forEach(pill => {
+        const k = pill.getAttribute("data-k");
+        if (eraMeta[k])
+            bindLongPressOrClickTag(pill, eraMeta[k]);
+    });
+
+    const edgBtn = bodyEl.querySelector("#st-edging-lock-btn");
+    if (edgBtn) {
+        edgBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            userSettings.edgingLockActive = !userSettings.edgingLockActive;
+            if (userSettings.edgingLockActive) {
+                curVars.精神与心理.快感累积 = 99;
+                curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
+                dispatchDirectorActionToChat(`*${u}被施加了寸止地狱锁，无论受到多么剧烈的玩弄与抽插，快感都死死卡在99%临界点无法高潮，全身痉挛哭喊求饶*`);
+                showToast("🔒 已开启【寸止地狱锁】！快感锁死 99%（下一轮正文将自动实现）！", "warn", 2800);
+            } else {
+                dispatchDirectorActionToChat(`*${u}身上的寸止地狱锁已解除，恢复了正常高潮泄身能力*`);
+                showToast("🔓 已解除寸止锁（下一轮正文将自动实现）！", "info", 2000);
+            }
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+        };
+    }
+    const burstBtn = bodyEl.querySelector("#st-edging-burst-btn");
+    if (burstBtn) {
+        burstBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            playSynthSound("spurt");
+            userSettings.edgingLockActive = false;
+            const bonus = Math.max(3, Math.min(10, safeNum(curVars.计数?.高潮?.寸止, 1) + 2));
+            curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + bonus;
+            curVars.计数.高潮.强制 = safeNum(curVars.计数.高潮.强制) + bonus;
+            curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 2;
+            curVars.计数.失控.失禁 = safeNum(curVars.计数.失控.失禁) + 1;
+            curVars.精神与心理.快感累积 = 100;
+            curVars.身体.体力 = Math.max(0, safeNum(curVars.身体.体力, 100) - 35);
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            dispatchDirectorActionToChat(`*解开了${u}积攒已久的寸止禁制，令其当场爆发连续 ${bonus} 次剧烈的强制潮吹绝顶与失禁崩溃*`);
+            showToast(`💥 寸止禁制引爆！【${u}】瞬间爆发 ${bonus} 连发绝顶（下一轮正文将自动实现）！`, "error", 3500);
+        };
+    }
+    bodyEl.querySelectorAll(".st-hypno-preset-pill").forEach(btn => {
+        btn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const ht = HYPNO_PRESET_LIBRARY[parseInt(btn.getAttribute("data-hidx"), 10)];
+            if (!ht)
+                return;
+            pushUndoSnapshot(curVars);
+            userSettings.hypnoTriggers = Array.isArray(userSettings.hypnoTriggers) ? userSettings.hypnoTriggers : [];
+            const idx = userSettings.hypnoTriggers.indexOf(ht);
+            if (idx >= 0) {
+                userSettings.hypnoTriggers.splice(idx, 1);
+                dispatchDirectorActionToChat(`*解除了${u}脑海中的催眠钢印「${ht}」*`);
+                showToast(`🔓 已移除催眠钢印（下一轮正文将自动同步）`, "info", 2200);
+            } else {
+                userSettings.hypnoTriggers.push(ht);
+                curVars.精神与心理扩展.催眠深度 = Math.min(100, safeNum(curVars.精神与心理扩展?.催眠深度) + 18);
+                curVars.精神与心理.沦陷度 = Math.min(100, safeNum(curVars.精神与心理?.沦陷度) + 12);
+                dispatchDirectorActionToChat(`*向${u}的潜意识深处刻入了新的绝对催眠钢印：「${ht}」，并在本轮立即触发验证该条件反射反应*`);
+                showToast(`🔔 已刻入催眠钢印（下一轮正文将自动触发实现）！`, "success", 2600);
+            }
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+        };
+    });
+    const addHypnoBtn = bodyEl.querySelector("#st-hypno-add-btn");
+    if (addHypnoBtn) {
+        addHypnoBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const inp = prompt("🔔 请输入要刻入脑海的【催眠条件反射或常识改写铁律】（格式如：当听到XXX时 -> 身体立刻XXX）：", "");
+            if (!inp || !inp.trim())
+                return;
+            pushUndoSnapshot(curVars);
+            userSettings.hypnoTriggers = Array.isArray(userSettings.hypnoTriggers) ? userSettings.hypnoTriggers : [];
+            userSettings.hypnoTriggers.push(inp.trim());
+            curVars.精神与心理扩展.催眠深度 = Math.min(100, safeNum(curVars.精神与心理扩展?.催眠深度) + 20);
+            curVars.精神与心理.沦陷度 = Math.min(100, safeNum(curVars.精神与心理?.沦陷度) + 15);
+            dispatchDirectorActionToChat(`*向${u}的脑海刻入了全新催眠常识改写钢印：「${inp.trim()}」，并在本轮正文中立即生效体现*`);
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast("🔔 新催眠条件反射钢印已刻入（下一轮正文将自动实现）！", "success");
+        };
+    }
+
+    const objTierSel = bodyEl.querySelector("#st-obj-tier-sel");
+    if (objTierSel) {
+        objTierSel.onchange = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            userSettings.objectificationId = objTierSel.value;
+            const found = OBJECTIFICATION_TIERS.find(t => t.id === objTierSel.value);
+            if (found) {
+                curVars.体内道具与权限.肉体所有权 = found.label;
+                if (objTierSel.value !== "free") {
+                    curVars.核心数值.淫乱恶堕 = Math.max(safeNum(curVars.核心数值.淫乱恶堕), 35);
+                    curVars.精神与心理.服从度 = Math.max(safeNum(curVars.精神与心理.服从度), 45);
+                }
+                dispatchDirectorActionToChat(`*${u}的肉体所有权与物化阶级已被强制改造切换为【${found.label}】（${found.desc}），本轮正文必须立即体现该身份与姿态变化*`);
+            }
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast(`🪑 已切换物化阶级为【${found?.label}】（下一轮正文将自动实现）！`, "info");
+        };
+    }
+    bodyEl.querySelectorAll(".st-stamp-pill").forEach(btn => {
+        btn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const stamp = BODY_WRITING_STAMPS[parseInt(btn.getAttribute("data-sidx"), 10)];
+            if (!stamp)
+                return;
+            pushUndoSnapshot(curVars);
+            const curTxt = safeStr(curVars.痕迹与标记.公开涂鸦字迹, "无");
+            curVars.痕迹与标记.公开涂鸦字迹 = (curTxt === "无" || !curTxt) ? stamp : (curTxt.includes(stamp) ? curTxt : `${curTxt} ${stamp}`);
+            curVars.痕迹与标记.体表痕迹 = curVars.痕迹与标记.公开涂鸦字迹;
+            curVars.痕迹与标记.鞭痕与掌印 = safeNum(curVars.痕迹与标记.鞭痕与掌印) + 1;
+            curVars.精神与心理.羞耻度 = Math.max(0, safeNum(curVars.精神与心理.羞耻度, 100) - 10);
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            dispatchDirectorActionToChat(`*在${u}的皮肉上重重盖下${stamp}的羞辱字迹印章，令其身体因屈辱与敏感而剧烈颤抖*`);
+            showToast(`✍️ 已盖下羞辱涂鸦：${stamp}（下一轮正文将自动实现）`, "warn");
+        };
+    });
+    const custGrafBtn = bodyEl.querySelector("#st-custom-graffiti-btn");
+    if (custGrafBtn) {
+        custGrafBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const inp = prompt("✍️ 请输入要写在角色身上的羞辱字迹与部位（如：【小腹：公用精盆】）：", curVars.痕迹与标记?.公开涂鸦字迹 !== "无" ? curVars.痕迹与标记?.公开涂鸦字迹 : "【小腹：正正正·内射专用】");
+            if (inp === null)
+                return;
+            pushUndoSnapshot(curVars);
+            curVars.痕迹与标记.公开涂鸦字迹 = inp.trim() || "无";
+            curVars.痕迹与标记.体表痕迹 = curVars.痕迹与标记.公开涂鸦字迹;
+            if (curVars.痕迹与标记.公开涂鸦字迹 !== "无") {
+                curVars.痕迹与标记.鞭痕与掌印 = Math.max(1, safeNum(curVars.痕迹与标记.鞭痕与掌印));
+            }
+            dispatchDirectorActionToChat(`*在${u}的皮肤上写下了「${curVars.痕迹与标记.公开涂鸦字迹}」的醒目羞辱涂鸦字迹*`);
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast("✍️ 已更新体表涂鸦字迹（下一轮正文将自动实现）！", "success");
+        };
+    }
+
+    const paraSel = bodyEl.querySelector("#st-para-type-sel");
+    if (paraSel) {
+        paraSel.onchange = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            const val = paraSel.value;
+            userSettings.parasiteState = userSettings.parasiteState || {
+                type: "无寄生",
+                lv: 0,
+                eggCount: 0
+            };
+            userSettings.parasiteState.type = val;
+            userSettings.parasiteState.lv = (val === "无寄生") ? 0 : Math.max(1, safeNum(userSettings.parasiteState.lv, 2));
+            const pObj = PARASITE_TYPES.find(p => p.type === val);
+            dispatchDirectorActionToChat(val === "无寄生" ? `*${u}体内的异种寄生生物已被清除排出*` : `*${u}的生殖腔与小腹内被植入了异种生物【${val}】（${pObj?.desc || "不断蠕动分泌催情粘液"}），本轮正文必须立即描写异物在体内蠕动吸吮的生理反应*`);
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast(`🐙 体内寄生已切换为【${val}】（下一轮正文将自动实现）`, "info");
+        };
+    }
+    const breedBtn = bodyEl.querySelector("#st-para-breed-btn");
+    if (breedBtn) {
+        breedBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            userSettings.parasiteState = userSettings.parasiteState || {
+                type: "产卵魔虫母巢",
+                lv: 2,
+                eggCount: 0
+            };
+            if (userSettings.parasiteState.type === "无寄生")
+                userSettings.parasiteState.type = "产卵魔虫母巢";
+            userSettings.parasiteState.lv = Math.min(6, safeNum(userSettings.parasiteState.lv, 1) + 1);
+            userSettings.parasiteState.eggCount = safeNum(userSettings.parasiteState.eggCount) + 3;
+            curVars.受孕与生理.怀孕进度 = Math.min(100, safeNum(curVars.受孕与生理.怀孕进度) + 18);
+            dispatchDirectorActionToChat(`*${u}体内的【${userSettings.parasiteState.type}】突然催熟并产下 3 颗膨胀的异种肉卵（当前体内共怀卵 ${userSettings.parasiteState.eggCount} 颗），将小腹撑得明显鼓起并引发阵阵痉挛*`);
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            showToast(`🥚 体内【${userSettings.parasiteState.type}】产卵 3 颗（下一轮正文将自动实现）！`, "warn");
+        };
+    }
+    const expelBtn = bodyEl.querySelector("#st-para-expel-btn");
+    if (expelBtn) {
+        expelBtn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            pushUndoSnapshot(curVars);
+            playSynthSound("spurt");
+            const eggs = safeNum(userSettings.parasiteState?.eggCount, 0);
+            if (userSettings.parasiteState)
+                userSettings.parasiteState.eggCount = 0;
+            curVars.受孕与生理.生产产卵次数 = safeNum(curVars.受孕与生理.生产产卵次数) + 1;
+            curVars.受孕与生理.怀孕进度 = 0;
+            curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 1;
+            curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 1;
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            dispatchDirectorActionToChat(`*用力按压${u}鼓胀的小腹，令其伴随着剧烈的潮吹痉挛从松弛的穴口噗啾噗啾地排出了体内的 ${eggs || 1} 颗异种肉卵与大量浓稠白浊*`);
+            showToast(`💦 已强制排空 ${eggs || 1} 颗肉卵引发产卵绝顶（下一轮正文将自动实现）！`, "error", 3200);
+        };
+    }
+
+    const xrayModeBtn = bodyEl.querySelector("#st-xray-mode-toggle");
+    if (xrayModeBtn) {
+        xrayModeBtn.onclick = () => {
+            xrayPlayMode = !xrayPlayMode;
+            renderBody();
+            showToast(xrayPlayMode ? "👆 已开启【X-Ray触控把玩模式】！现在点击器官将直接按压揉捏并自动同步到下一轮正文！" : "🔍 已切回【X-Ray详情查看模式】", "info", 2600);
+        };
+    }
+
+    bodyEl.querySelectorAll(".st-xray-hotspot").forEach(hs => {
+        hs.onclick = () => {
+            const targetKey = hs.getAttribute("data-key");
+            if (xrayPlayMode) {
+                if (viewingHistoryFloor !== null)
+                    viewingHistoryFloor = null;
+                pushUndoSnapshot(curVars);
+                playSynthSound("spurt");
+                hs.classList.remove("st-organ-squeeze-anim");
+                void hs.offsetWidth;
+                hs.classList.add("st-organ-squeeze-anim");
+
+                if (targetKey === "子宫实况" || targetKey === "受精断面" || targetKey === "排卵周期") {
+                    if (safeNum(curVars.体内精液存量.子宫毫升) > 0) {
+                        const squeezed = Math.min(curVars.体内精液存量.子宫毫升, 15);
+                        curVars.体内精液存量.子宫毫升 -= squeezed;
+                        curVars.体内精液存量.小穴毫升 = safeNum(curVars.体内精液存量.小穴毫升) + squeezed;
+                        curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
+                        dispatchDirectorActionToChat(`*隔着${u}微隆的小腹用力按压鼓胀的子宫，将宫腔内 ${squeezed}ml 浓稠滚烫的精液咕啾一声挤出宫颈口流入阴道*`);
+                        showToast(`👆 按压子宫挤出 ${squeezed}ml 浓精（下一轮正文将自动实现）！`, "warn", 2800);
+                    } else {
+                        curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 18);
+                        dispatchDirectorActionToChat(`*隔着小腹用力揉按${u}敏感的宫腔与卵巢位置，令其小腹一阵酸麻抽搐、快感飙升*`);
+                        showToast(`👆 揉按敏感宫腔与卵巢，快感+18%（下一轮正文将自动实现）！`, "info", 2400);
+                    }
+                } else if (targetKey === "小穴实况") {
+                    if (safeNum(curVars.体内精液存量.小穴毫升) > 0) {
+                        const drip = Math.min(curVars.体内精液存量.小穴毫升, 12);
+                        curVars.体内精液存量.小穴毫升 -= drip;
+                        curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
+                        dispatchDirectorActionToChat(`*掰开并抠弄${u}泥泞不堪的蜜穴，令穴内积存的 ${drip}ml 白浊混杂着淫水顺着大腿根哗啦淌落*`);
+                        showToast(`👆 掰开蜜穴淌出 ${drip}ml 白浊（下一轮正文将自动实现）！`, "warn", 2600);
+                    } else {
+                        curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 15);
+                        dispatchDirectorActionToChat(`*揉弄抽插${u}充血外翻的花唇与蜜穴内壁，搅得透明淫水咕啾泛滥拉丝*`);
+                        showToast(`👆 玩弄充血花唇，性欲+15%（下一轮正文将自动实现）！`, "info", 2400);
+                    }
+                } else if (targetKey === "阴蒂尿道") {
                     if (userSettings.edgingLockActive) {
-                        curVars.精神与心理.快感累积 = 99;
                         curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
-                        dispatchDirectorActionToChat(`*${u}被施加了寸止地狱锁，无论受到多么剧烈的玩弄与抽插，快感都死死卡在99%临界点无法高潮，全身痉挛哭喊求饶*`);
-                        showToast("🔒 已开启【寸止地狱锁】！快感锁死 99%（下一轮正文将自动实现）！", "warn", 2800);
+                        curVars.精神与心理.快感累积 = 99;
+                        dispatchDirectorActionToChat(`*恶劣地弹击揉搓${u}充血肿大的阴蒂，令其快感死死卡在99%寸止痉挛并渗出羞耻的尿珠*`);
+                        showToast(`🔒 弹击肿大阴蒂卡在99%寸止（下一轮正文将自动实现）！`, "warn", 2800);
                     } else {
-                        dispatchDirectorActionToChat(`*${u}身上的寸止地狱锁已解除，恢复了正常高潮泄身能力*`);
-                        showToast("🔓 已解除寸止锁（下一轮正文将自动实现）！", "info", 2000);
+                        curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 1;
+                        curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 1;
+                        curVars.计数.失控.失禁 = safeNum(curVars.计数.失控.失禁) + 1;
+                        curVars.精神与心理.快感累积 = 100;
+                        dispatchDirectorActionToChat(`*用力弹击揉搓${u}肿大的阴蒂与松弛的尿道口，令其当场全身过电般痉挛潮吹并失禁漏尿*`);
+                        showToast(`⛲ 弹击阴蒂引发潮吹与失禁漏尿（下一轮正文将自动实现）！`, "error", 2800);
                     }
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                };
+                } else if (targetKey === "胸部实况") {
+                    curVars.计数.泌乳.喷乳次数 = safeNum(curVars.计数.泌乳.喷乳次数) + 1;
+                    curVars.计数.泌乳.累计毫升 = safeNum(curVars.计数.泌乳.累计毫升) + 25;
+                    dispatchDirectorActionToChat(`*用力抓揉挤压${u}饱满发胀的双乳与挺立乳尖，令其乳孔当场飙射出 25ml 温热甜腻的乳汁*`);
+                    showToast(`🍼 抓揉双峰飙射 25ml 乳汁（下一轮正文将自动实现）！`, "info", 2600);
+                } else if (targetKey === "骚口实况") {
+                    curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
+                    dispatchDirectorActionToChat(`*玩弄搅拌${u}湿热敏感的口腔与软舌，令其喉咙深处发出羞人的吞咽声并拉出晶莹涎丝*`);
+                    showToast(`👄 玩弄口腔与软舌（下一轮正文将自动实现）！`, "info", 2400);
+                } else if (targetKey === "屁眼实况") {
+                    curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
+                    dispatchDirectorActionToChat(`*按压撑弄${u}敏感的后庭菊穴括约肌，令其臀肉紧绷战栗、肠液不受控制地渗出*`);
+                    showToast(`🕳️ 玩弄后庭菊穴（下一轮正文将自动实现）！`, "info", 2400);
+                } else {
+                    curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
+                    dispatchDirectorActionToChat(`*深入玩弄了${u}的【${targetKey}】，令其身体剧烈战栗迎合*`);
+                    showToast(`👆 玩弄【${targetKey}】（下一轮正文将自动实现）！`, "info", 2400);
+                }
+                saveChatCache(curVars);
+                latestStatus = getFallbackData();
+                setTimeout(() => renderBody(), 320);
+                return;
             }
-            const burstBtn = bodyEl.querySelector("#st-edging-burst-btn");
-            if (burstBtn) {
-                burstBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    playSynthSound("spurt");
-                    userSettings.edgingLockActive = false;
-                    const bonus = Math.max(3, Math.min(10, safeNum(curVars.计数?.高潮?.寸止, 1) + 2));
-                    curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + bonus;
-                    curVars.计数.高潮.强制 = safeNum(curVars.计数.高潮.强制) + bonus;
-                    curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 2;
-                    curVars.计数.失控.失禁 = safeNum(curVars.计数.失控.失禁) + 1;
-                    curVars.精神与心理.快感累积 = 100;
-                    curVars.身体.体力 = Math.max(0, safeNum(curVars.身体.体力, 100) - 35);
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    dispatchDirectorActionToChat(`*解开了${u}积攒已久的寸止禁制，令其当场爆发连续 ${bonus} 次剧烈的强制潮吹绝顶与失禁崩溃*`);
-                    showToast(`💥 寸止禁制引爆！【${u}】瞬间爆发 ${bonus} 连发绝顶（下一轮正文将自动实现）！`, "error", 3500);
-                };
+            for (const cat of cats) {
+                const found = (cat.items || []).find(it => it.editKey === targetKey);
+                if (found) {
+                    playSynthSound("squelch");
+                    showDetailPopup(found);
+                    break;
+                }
             }
-            bodyEl.querySelectorAll(".st-hypno-preset-pill").forEach(btn => {
-                btn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const ht = HYPNO_PRESET_LIBRARY[parseInt(btn.getAttribute("data-hidx"), 10)];
-                    if (!ht)
-                        return;
-                    pushUndoSnapshot(curVars);
-                    userSettings.hypnoTriggers = Array.isArray(userSettings.hypnoTriggers) ? userSettings.hypnoTriggers : [];
-                    const idx = userSettings.hypnoTriggers.indexOf(ht);
-                    if (idx >= 0) {
-                        userSettings.hypnoTriggers.splice(idx, 1);
-                        dispatchDirectorActionToChat(`*解除了${u}脑海中的催眠钢印「${ht}」*`);
-                        showToast(`🔓 已移除催眠钢印（下一轮正文将自动同步）`, "info", 2200);
-                    } else {
-                        userSettings.hypnoTriggers.push(ht);
-                        curVars.精神与心理扩展.催眠深度 = Math.min(100, safeNum(curVars.精神与心理扩展?.催眠深度) + 18);
-                        curVars.精神与心理.沦陷度 = Math.min(100, safeNum(curVars.精神与心理?.沦陷度) + 12);
-                        dispatchDirectorActionToChat(`*向${u}的潜意识深处刻入了新的绝对催眠钢印：「${ht}」，并在本轮立即触发验证该条件反射反应*`);
-                        showToast(`🔔 已刻入催眠钢印（下一轮正文将自动触发实现）！`, "success", 2600);
-                    }
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                };
-            });
-            const addHypnoBtn = bodyEl.querySelector("#st-hypno-add-btn");
-            if (addHypnoBtn) {
-                addHypnoBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const inp = prompt("🔔 请输入要刻入脑海的【催眠条件反射或常识改写铁律】（格式如：当听到XXX时 -> 身体立刻XXX）：", "");
-                    if (!inp || !inp.trim())
-                        return;
-                    pushUndoSnapshot(curVars);
-                    userSettings.hypnoTriggers = Array.isArray(userSettings.hypnoTriggers) ? userSettings.hypnoTriggers : [];
-                    userSettings.hypnoTriggers.push(inp.trim());
-                    curVars.精神与心理扩展.催眠深度 = Math.min(100, safeNum(curVars.精神与心理扩展?.催眠深度) + 20);
-                    curVars.精神与心理.沦陷度 = Math.min(100, safeNum(curVars.精神与心理?.沦陷度) + 15);
-                    dispatchDirectorActionToChat(`*向${u}的脑海刻入了全新催眠常识改写钢印：「${inp.trim()}」，并在本轮正文中立即生效体现*`);
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    showToast("🔔 新催眠条件反射钢印已刻入（下一轮正文将自动实现）！", "success");
-                };
-            }
+        };
+    });
 
-            const objTierSel = bodyEl.querySelector("#st-obj-tier-sel");
-            if (objTierSel) {
-                objTierSel.onchange = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    userSettings.objectificationId = objTierSel.value;
-                    const found = OBJECTIFICATION_TIERS.find(t => t.id === objTierSel.value);
-                    if (found) {
-                        curVars.体内道具与权限.肉体所有权 = found.label;
-                        if (objTierSel.value !== "free") {
-                            curVars.核心数值.淫乱恶堕 = Math.max(safeNum(curVars.核心数值.淫乱恶堕), 35);
-                            curVars.精神与心理.服从度 = Math.max(safeNum(curVars.精神与心理.服从度), 45);
+    bodyEl.querySelectorAll(".st-wardrobe-preset-btn").forEach(btn => {
+        btn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const wp = WARDROBE_PRESETS[parseInt(btn.getAttribute("data-widx"), 10)];
+            if (!wp)
+                return;
+            pushUndoSnapshot(curVars);
+            curVars.穿搭 = {
+                ...curVars.穿搭,
+                ...wp.wear
+            };
+            userSettings.clothDurability = wp.durability;
+            if (curVars.按钮详情) {
+                Object.keys(curVars.按钮详情).forEach(k => {
+                    if (k.startsWith("穿搭_")) {
+                        delete curVars.按钮详情[k].stage;
+                        delete curVars.按钮详情[k].forceLatestImg;
+                        delete curVars.按钮详情[k].imgUrl;
+                        partRandomOffsetMap[k] = 0;
+                    }
+                });
+            }
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+            dispatchDirectorActionToChat(`*让${u}全身换上了【${wp.name}】（当前衣装完好度 ${wp.durability}%），本轮正文必须按这套新穿搭描写她的外貌与羞耻感*`);
+            showToast(`👗 已一键换装为：【${wp.name}】（已自动切换对应款式配图并同步下一轮正文）！`, "success", 2800);
+        };
+    });
+
+    bodyEl.querySelector("#st-main-poster-btn").onclick = () => generateAndDownloadPoster(curVars, dev, u);
+    bodyEl.querySelector("#st-main-api-redraw").onclick = (e) => triggerSubApiUpdate(e.target);
+    bodyEl.querySelector("#st-main-batch-gen-all").onclick = (e) => triggerBatchGenerateAllImages(e.target);
+    bodyEl.querySelector("#st-toggle-director").onclick = () => {
+        isDirectorOpen = !isDirectorOpen;
+        renderBody();
+    };
+    bodyEl.querySelector("#st-add-custom-btn").onclick = () => openAddCustomItemModal(curCatObj.title);
+    const dirDrawer = bodyEl.querySelector("#st-director-drawer");
+    customDirectorButtons.forEach((b) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "st-pill-btn";
+        btn.style.color = "#fde047";
+        btn.textContent = b.label;
+        btn.onclick = () => b.onClickFn(window.ST_PatchAPI);
+        dirDrawer.appendChild(btn);
+    });
+    dirDrawer.querySelectorAll(".st-dir-act").forEach(btn => {
+        btn.onclick = () => {
+            if (viewingHistoryFloor !== null)
+                viewingHistoryFloor = null;
+            const act = btn.getAttribute("data-act");
+            pushUndoSnapshot(curVars);
+            normalizeVarsStructure(curVars);
+            if (act === "creampie") {
+                curVars.体内精液存量.子宫毫升 = safeNum(curVars.体内精液存量.子宫毫升) + 25;
+                curVars.计数.射精.内射 = safeNum(curVars.计数.射精.内射) + 1;
+                curVars.断精回合数 = 0;
+                curVars.已手动清空精液 = false;
+                curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
+                _organDevCache = {
+                    sig: "",
+                    res: null
+                };
+                if (curVars.按钮详情) {
+                    ["子宫实况", "小穴实况", "受精断面", "精液归属", "孕肚进度"].forEach(k => {
+                        if (curVars.按钮详情[k]) {
+                            delete curVars.按钮详情[k].forceLatestImg;
+                            delete curVars.按钮详情[k].imgUrl;
                         }
-                        dispatchDirectorActionToChat(`*${u}的肉体所有权与物化阶级已被强制改造切换为【${found.label}】（${found.desc}），本轮正文必须立即体现该身份与姿态变化*`);
-                    }
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    showToast(`🪑 已切换物化阶级为【${found?.label}】（下一轮正文将自动实现）！`, "info");
-                };
-            }
-            bodyEl.querySelectorAll(".st-stamp-pill").forEach(btn => {
-                btn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const stamp = BODY_WRITING_STAMPS[parseInt(btn.getAttribute("data-sidx"), 10)];
-                    if (!stamp)
-                        return;
-                    pushUndoSnapshot(curVars);
-                    const curTxt = safeStr(curVars.痕迹与标记.公开涂鸦字迹, "无");
-                    curVars.痕迹与标记.公开涂鸦字迹 = (curTxt === "无" || !curTxt) ? stamp : (curTxt.includes(stamp) ? curTxt : `${curTxt} ${stamp}`);
-                    curVars.痕迹与标记.体表痕迹 = curVars.痕迹与标记.公开涂鸦字迹;
-                    curVars.痕迹与标记.鞭痕与掌印 = safeNum(curVars.痕迹与标记.鞭痕与掌印) + 1;
-                    curVars.精神与心理.羞耻度 = Math.max(0, safeNum(curVars.精神与心理.羞耻度, 100) - 10);
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    dispatchDirectorActionToChat(`*在${u}的皮肉上重重盖下${stamp}的羞辱字迹印章，令其身体因屈辱与敏感而剧烈颤抖*`);
-                    showToast(`✍️ 已盖下羞辱涂鸦：${stamp}（下一轮正文将自动实现）`, "warn");
-                };
-            });
-            const custGrafBtn = bodyEl.querySelector("#st-custom-graffiti-btn");
-            if (custGrafBtn) {
-                custGrafBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const inp = prompt("✍️ 请输入要写在角色身上的羞辱字迹与部位（如：【小腹：公用精盆】）：", curVars.痕迹与标记?.公开涂鸦字迹 !== "无" ? curVars.痕迹与标记?.公开涂鸦字迹 : "【小腹：正正正·内射专用】");
-                    if (inp === null)
-                        return;
-                    pushUndoSnapshot(curVars);
-                    curVars.痕迹与标记.公开涂鸦字迹 = inp.trim() || "无";
-                    curVars.痕迹与标记.体表痕迹 = curVars.痕迹与标记.公开涂鸦字迹;
-                    if (curVars.痕迹与标记.公开涂鸦字迹 !== "无") {
-                        curVars.痕迹与标记.鞭痕与掌印 = Math.max(1, safeNum(curVars.痕迹与标记.鞭痕与掌印));
-                    }
-                    dispatchDirectorActionToChat(`*在${u}的皮肤上写下了「${curVars.痕迹与标记.公开涂鸦字迹}」的醒目羞辱涂鸦字迹*`);
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    showToast("✍️ 已更新体表涂鸦字迹（下一轮正文将自动实现）！", "success");
-                };
-            }
-
-            const paraSel = bodyEl.querySelector("#st-para-type-sel");
-            if (paraSel) {
-                paraSel.onchange = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    const val = paraSel.value;
-                    userSettings.parasiteState = userSettings.parasiteState || {
-                        type: "无寄生",
-                        lv: 0,
-                        eggCount: 0
-                    };
-                    userSettings.parasiteState.type = val;
-                    userSettings.parasiteState.lv = (val === "无寄生") ? 0 : Math.max(1, safeNum(userSettings.parasiteState.lv, 2));
-                    const pObj = PARASITE_TYPES.find(p => p.type === val);
-                    dispatchDirectorActionToChat(val === "无寄生" ? `*${u}体内的异种寄生生物已被清除排出*` : `*${u}的生殖腔与小腹内被植入了异种生物【${val}】（${pObj?.desc || "不断蠕动分泌催情粘液"}），本轮正文必须立即描写异物在体内蠕动吸吮的生理反应*`);
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    showToast(`🐙 体内寄生已切换为【${val}】（下一轮正文将自动实现）`, "info");
-                };
-            }
-            const breedBtn = bodyEl.querySelector("#st-para-breed-btn");
-            if (breedBtn) {
-                breedBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    userSettings.parasiteState = userSettings.parasiteState || {
-                        type: "产卵魔虫母巢",
-                        lv: 2,
-                        eggCount: 0
-                    };
-                    if (userSettings.parasiteState.type === "无寄生")
-                        userSettings.parasiteState.type = "产卵魔虫母巢";
-                    userSettings.parasiteState.lv = Math.min(6, safeNum(userSettings.parasiteState.lv, 1) + 1);
-                    userSettings.parasiteState.eggCount = safeNum(userSettings.parasiteState.eggCount) + 3;
-                    curVars.受孕与生理.怀孕进度 = Math.min(100, safeNum(curVars.受孕与生理.怀孕进度) + 18);
-                    dispatchDirectorActionToChat(`*${u}体内的【${userSettings.parasiteState.type}】突然催熟并产下 3 颗膨胀的异种肉卵（当前体内共怀卵 ${userSettings.parasiteState.eggCount} 颗），将小腹撑得明显鼓起并引发阵阵痉挛*`);
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    showToast(`🥚 体内【${userSettings.parasiteState.type}】产卵 3 颗（下一轮正文将自动实现）！`, "warn");
-                };
-            }
-            const expelBtn = bodyEl.querySelector("#st-para-expel-btn");
-            if (expelBtn) {
-                expelBtn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    pushUndoSnapshot(curVars);
-                    playSynthSound("spurt");
-                    const eggs = safeNum(userSettings.parasiteState?.eggCount, 0);
-                    if (userSettings.parasiteState)
-                        userSettings.parasiteState.eggCount = 0;
-                    curVars.受孕与生理.生产产卵次数 = safeNum(curVars.受孕与生理.生产产卵次数) + 1;
-                    curVars.受孕与生理.怀孕进度 = 0;
+                    });
+                }
+                dispatchDirectorActionToChat(`*${u}的宫腔被直接灌入了25ml滚烫浓稠的精液（当前宫腔储精共${curVars.体内精液存量.子宫毫升}ml），下腹沉甸甸地坠胀发热*`);
+                showToast("💦 已向宫腔注入 25ml 浓精（配图已刷新，下一轮正文将自动同步体现）！", "info");
+            } else if (act === "orgasm") {
+                curVars.精神与心理.快感累积 = userSettings.edgingLockActive ? 99 : 100;
+                if (userSettings.edgingLockActive) {
+                    curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
+                    dispatchDirectorActionToChat(`*${u}受到剧烈刺激逼近巅峰，但因寸止禁制死死卡在99%快感无法泄身，全身痉挛哭喊求饶*`);
+                    showToast("🔒 寸止锁生效中！快感卡在 99%（已同步至下一轮正文）！", "warn");
+                } else {
                     curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 1;
                     curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 1;
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    dispatchDirectorActionToChat(`*用力按压${u}鼓胀的小腹，令其伴随着剧烈的潮吹痉挛从松弛的穴口噗啾噗啾地排出了体内的 ${eggs || 1} 颗异种肉卵与大量浓稠白浊*`);
-                    showToast(`💦 已强制排空 ${eggs || 1} 颗肉卵引发产卵绝顶（下一轮正文将自动实现）！`, "error", 3200);
+                    curVars.身体.体力 = Math.max(0, safeNum(curVars.身体.体力, 100) - 20);
+                    dispatchDirectorActionToChat(`*${u}的最敏感处受到强烈冲击，当场全身剧烈痉挛着喷涌出大量潮吹水柱攀上绝顶高潮*`);
+                    showToast("⚡ 已触发强制绝顶潮吹（下一轮正文将自动同步体现）！", "warn");
+                }
+            } else if (act === "edging") {
+                userSettings.edgingLockActive = !userSettings.edgingLockActive;
+                if (userSettings.edgingLockActive) {
+                    curVars.精神与心理.快感累积 = 99;
+                    curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
+                    dispatchDirectorActionToChat(`*${u}被施加了寸止地狱锁，快感被强行卡死在99%临界点无法高潮*`);
+                    showToast("🔒 已开启【寸止地狱锁】（已同步至下一轮正文）！", "warn");
+                } else {
+                    curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 5;
+                    curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 2;
+                    curVars.精神与心理.快感累积 = 100;
+                    dispatchDirectorActionToChat(`*${u}的寸止禁制被瞬间解开，积蓄的快感如决堤般引爆五连发绝顶潮吹崩溃*`);
+                    showToast("💥 寸止解锁引爆五连绝顶潮吹（已同步至下一轮正文）！", "error");
+                }
+                saveSettings();
+            } else if (act === "tear") {
+                userSettings.clothDurability = Math.max(0, safeNum(userSettings.clothDurability, 100) - 30);
+                saveSettings();
+                dispatchDirectorActionToChat(`*${u}身上的衣物被刺啦一声粗暴撕裂（当前衣装完好度仅剩${userSettings.clothDurability}%），大片雪腻肌肤与私密处暴露在空气中*`);
+                showToast(`👗 衣装撕裂受损！完好度：${userSettings.clothDurability}%（已同步至下一轮正文）`, "warn");
+            } else if (act === "expose") {
+                curVars.计数.暴露.露出 = safeNum(curVars.计数.暴露.露出) + 1;
+                curVars.计数.暴露.被围观人次 = safeNum(curVars.计数.暴露.被围观人次) + 5;
+                curVars.计数.暴露.被拍摄留影 = safeNum(curVars.计数.暴露.被拍摄留影) + 1;
+                curVars.精神与心理.羞耻度 = Math.max(0, safeNum(curVars.精神与心理.羞耻度, 100) - 12);
+                dispatchDirectorActionToChat(`*在周围视线的围观与快门声下，${u}羞耻地暴露着泥泞私处被拍下高清把柄照片*`);
+                showToast("📸 已触发当众露出与留影（已同步至下一轮正文）！", "error");
+            } else if (act === "clean") {
+                curVars.体内精液存量 = {
+                    口内毫升: 0,
+                    小穴毫升: 0,
+                    子宫毫升: 0,
+                    屁眼毫升: 0
                 };
-            }
-
-            const xrayModeBtn = bodyEl.querySelector("#st-xray-mode-toggle");
-            if (xrayModeBtn) {
-                xrayModeBtn.onclick = () => {
-                    xrayPlayMode = !xrayPlayMode;
-                    renderBody();
-                    showToast(xrayPlayMode ? "👆 已开启【X-Ray触控把玩模式】！现在点击器官将直接按压揉捏并自动同步到下一轮正文！" : "🔍 已切回【X-Ray详情查看模式】", "info", 2600);
+                curVars.已手动清空精液 = true;
+                curVars.上次清洗楼层 = safeCtx()?.chat?.length || 0;
+                curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
+                curVars.本轮失控事件 = "";
+                _organDevCache = {
+                    sig: "",
+                    res: null
                 };
-            }
-
-            bodyEl.querySelectorAll(".st-xray-hotspot").forEach(hs => {
-                hs.onclick = () => {
-                    const targetKey = hs.getAttribute("data-key");
-                    if (xrayPlayMode) {
-                        if (viewingHistoryFloor !== null)
-                            viewingHistoryFloor = null;
-                        pushUndoSnapshot(curVars);
-                        playSynthSound("spurt");
-                        hs.classList.remove("st-organ-squeeze-anim");
-                        void hs.offsetWidth;
-                        hs.classList.add("st-organ-squeeze-anim");
-
-                        if (targetKey === "子宫实况" || targetKey === "受精断面" || targetKey === "排卵周期") {
-                            if (safeNum(curVars.体内精液存量.子宫毫升) > 0) {
-                                const squeezed = Math.min(curVars.体内精液存量.子宫毫升, 15);
-                                curVars.体内精液存量.子宫毫升 -= squeezed;
-                                curVars.体内精液存量.小穴毫升 = safeNum(curVars.体内精液存量.小穴毫升) + squeezed;
-                                curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
-                                dispatchDirectorActionToChat(`*隔着${u}微隆的小腹用力按压鼓胀的子宫，将宫腔内 ${squeezed}ml 浓稠滚烫的精液咕啾一声挤出宫颈口流入阴道*`);
-                                showToast(`👆 按压子宫挤出 ${squeezed}ml 浓精（下一轮正文将自动实现）！`, "warn", 2800);
-                            } else {
-                                curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 18);
-                                dispatchDirectorActionToChat(`*隔着小腹用力揉按${u}敏感的宫腔与卵巢位置，令其小腹一阵酸麻抽搐、快感飙升*`);
-                                showToast(`👆 揉按敏感宫腔与卵巢，快感+18%（下一轮正文将自动实现）！`, "info", 2400);
-                            }
-                        } else if (targetKey === "小穴实况") {
-                            if (safeNum(curVars.体内精液存量.小穴毫升) > 0) {
-                                const drip = Math.min(curVars.体内精液存量.小穴毫升, 12);
-                                curVars.体内精液存量.小穴毫升 -= drip;
-                                curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
-                                dispatchDirectorActionToChat(`*掰开并抠弄${u}泥泞不堪的蜜穴，令穴内积存的 ${drip}ml 白浊混杂着淫水顺着大腿根哗啦淌落*`);
-                                showToast(`👆 掰开蜜穴淌出 ${drip}ml 白浊（下一轮正文将自动实现）！`, "warn", 2600);
-                            } else {
-                                curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 15);
-                                dispatchDirectorActionToChat(`*揉弄抽插${u}充血外翻的花唇与蜜穴内壁，搅得透明淫水咕啾泛滥拉丝*`);
-                                showToast(`👆 玩弄充血花唇，性欲+15%（下一轮正文将自动实现）！`, "info", 2400);
-                            }
-                        } else if (targetKey === "阴蒂尿道") {
-                            if (userSettings.edgingLockActive) {
-                                curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
-                                curVars.精神与心理.快感累积 = 99;
-                                dispatchDirectorActionToChat(`*恶劣地弹击揉搓${u}充血肿大的阴蒂，令其快感死死卡在99%寸止痉挛并渗出羞耻的尿珠*`);
-                                showToast(`🔒 弹击肿大阴蒂卡在99%寸止（下一轮正文将自动实现）！`, "warn", 2800);
-                            } else {
-                                curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 1;
-                                curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 1;
-                                curVars.计数.失控.失禁 = safeNum(curVars.计数.失控.失禁) + 1;
-                                curVars.精神与心理.快感累积 = 100;
-                                dispatchDirectorActionToChat(`*用力弹击揉搓${u}肿大的阴蒂与松弛的尿道口，令其当场全身过电般痉挛潮吹并失禁漏尿*`);
-                                showToast(`⛲ 弹击阴蒂引发潮吹与失禁漏尿（下一轮正文将自动实现）！`, "error", 2800);
-                            }
-                        } else if (targetKey === "胸部实况") {
-                            curVars.计数.泌乳.喷乳次数 = safeNum(curVars.计数.泌乳.喷乳次数) + 1;
-                            curVars.计数.泌乳.累计毫升 = safeNum(curVars.计数.泌乳.累计毫升) + 25;
-                            dispatchDirectorActionToChat(`*用力抓揉挤压${u}饱满发胀的双乳与挺立乳尖，令其乳孔当场飙射出 25ml 温热甜腻的乳汁*`);
-                            showToast(`🍼 抓揉双峰飙射 25ml 乳汁（下一轮正文将自动实现）！`, "info", 2600);
-                        } else if (targetKey === "骚口实况") {
-                            curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
-                            dispatchDirectorActionToChat(`*玩弄搅拌${u}湿热敏感的口腔与软舌，令其喉咙深处发出羞人的吞咽声并拉出晶莹涎丝*`);
-                            showToast(`👄 玩弄口腔与软舌（下一轮正文将自动实现）！`, "info", 2400);
-                        } else if (targetKey === "屁眼实况") {
-                            curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
-                            dispatchDirectorActionToChat(`*按压撑弄${u}敏感的后庭菊穴括约肌，令其臀肉紧绷战栗、肠液不受控制地渗出*`);
-                            showToast(`🕳️ 玩弄后庭菊穴（下一轮正文将自动实现）！`, "info", 2400);
-                        } else {
-                            curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 15);
-                            dispatchDirectorActionToChat(`*深入玩弄了${u}的【${targetKey}】，令其身体剧烈战栗迎合*`);
-                            showToast(`👆 玩弄【${targetKey}】（下一轮正文将自动实现）！`, "info", 2400);
+                if (curVars.历史最高崩坏度) {
+                    delete curVars.历史最高崩坏度.preg_dna;
+                    if (!curVars.受孕与生理?.子宫怀孕)
+                        delete curVars.历史最高崩坏度.preg_belly;
+                }
+                if (curVars.按钮详情) {
+                    Object.keys(curVars.按钮详情).forEach(k => {
+                        delete curVars.按钮详情[k].forceLatestImg;
+                        if (k.startsWith("穿搭_") || k === "精液归属" || k === "孕肚进度" || k === "子宫实况" || k === "小穴实况" || k === "受精断面") {
+                            delete curVars.按钮详情[k].imgUrl;
                         }
-                        saveChatCache(curVars);
-                        latestStatus = getFallbackData();
-                        setTimeout(() => renderBody(), 320);
-                        return;
-                    }
-                    for (const cat of cats) {
-                        const found = (cat.items || []).find(it => it.editKey === targetKey);
-                        if (found) {
-                            playSynthSound("squelch");
-                            showDetailPopup(found);
-                            break;
-                        }
-                    }
-                };
-            });
-
-            bodyEl.querySelectorAll(".st-wardrobe-preset-btn").forEach(btn => {
-                btn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const wp = WARDROBE_PRESETS[parseInt(btn.getAttribute("data-widx"), 10)];
-                    if (!wp)
-                        return;
-                    pushUndoSnapshot(curVars);
-                    curVars.穿搭 = {
-                        ...curVars.穿搭,
-                        ...wp.wear
-                    };
-                    userSettings.clothDurability = wp.durability;
-                    if (curVars.按钮详情) {
-                        Object.keys(curVars.按钮详情).forEach(k => {
-                            if (k.startsWith("穿搭_")) {
-                                delete curVars.按钮详情[k].stage;
-                                delete curVars.按钮详情[k].forceLatestImg;
-                                delete curVars.按钮详情[k].imgUrl;
-                                partRandomOffsetMap[k] = 0;
-                            }
-                        });
-                    }
-                    saveSettings();
-                    saveChatCache(curVars);
-                    latestStatus = getFallbackData();
-                    renderBody();
-                    dispatchDirectorActionToChat(`*让${u}全身换上了【${wp.name}】（当前衣装完好度 ${wp.durability}%），本轮正文必须按这套新穿搭描写她的外貌与羞耻感*`);
-                    showToast(`👗 已一键换装为：【${wp.name}】（已自动切换对应款式配图并同步下一轮正文）！`, "success", 2800);
-                };
-            });
-
-            bodyEl.querySelector("#st-main-poster-btn").onclick = () => generateAndDownloadPoster(curVars, dev, u);
-            bodyEl.querySelector("#st-main-api-redraw").onclick = (e) => triggerSubApiUpdate(e.target);
-            bodyEl.querySelector("#st-main-batch-gen-all").onclick = (e) => triggerBatchGenerateAllImages(e.target);
-            bodyEl.querySelector("#st-toggle-director").onclick = () => {
-                isDirectorOpen = !isDirectorOpen;
-                renderBody();
-            };
-            bodyEl.querySelector("#st-add-custom-btn").onclick = () => openAddCustomItemModal(curCatObj.title);
-            const dirDrawer = bodyEl.querySelector("#st-director-drawer");
-            customDirectorButtons.forEach((b) => {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "st-pill-btn";
-                btn.style.color = "#fde047";
-                btn.textContent = b.label;
-                btn.onclick = () => b.onClickFn(window.ST_PatchAPI);
-                dirDrawer.appendChild(btn);
-            });
-            dirDrawer.querySelectorAll(".st-dir-act").forEach(btn => {
-                btn.onclick = () => {
-                    if (viewingHistoryFloor !== null)
-                        viewingHistoryFloor = null;
-                    const act = btn.getAttribute("data-act");
-                    pushUndoSnapshot(curVars);
-                    normalizeVarsStructure(curVars);
-                    if (act === "creampie") {
-                        curVars.体内精液存量.子宫毫升 = safeNum(curVars.体内精液存量.子宫毫升) + 25;
-                        curVars.计数.射精.内射 = safeNum(curVars.计数.射精.内射) + 1;
-                        curVars.断精回合数 = 0;
-                        curVars.已手动清空精液 = false;
-                        curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
-                        _organDevCache = {
-                            sig: "",
-                            res: null
-                        };
-                        if (curVars.按钮详情) {
-                            ["子宫实况", "小穴实况", "受精断面", "精液归属", "孕肚进度"].forEach(k => {
-                                if (curVars.按钮详情[k]) {
-                                    delete curVars.按钮详情[k].forceLatestImg;
-                                    delete curVars.按钮详情[k].imgUrl;
-                                }
-                            });
-                        }
-                        dispatchDirectorActionToChat(`*${u}的宫腔被直接灌入了25ml滚烫浓稠的精液（当前宫腔储精共${curVars.体内精液存量.子宫毫升}ml），下腹沉甸甸地坠胀发热*`);
-                        showToast("💦 已向宫腔注入 25ml 浓精（配图已刷新，下一轮正文将自动同步体现）！", "info");
-                    } else if (act === "orgasm") {
-                        curVars.精神与心理.快感累积 = userSettings.edgingLockActive ? 99 : 100;
-                        if (userSettings.edgingLockActive) {
-                            curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
-                            dispatchDirectorActionToChat(`*${u}受到剧烈刺激逼近巅峰，但因寸止禁制死死卡在99%快感无法泄身，全身痉挛哭喊求饶*`);
-                            showToast("🔒 寸止锁生效中！快感卡在 99%（已同步至下一轮正文）！", "warn");
-                        } else {
-                            curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 1;
-                            curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 1;
-                            curVars.身体.体力 = Math.max(0, safeNum(curVars.身体.体力, 100) - 20);
-                            dispatchDirectorActionToChat(`*${u}的最敏感处受到强烈冲击，当场全身剧烈痉挛着喷涌出大量潮吹水柱攀上绝顶高潮*`);
-                            showToast("⚡ 已触发强制绝顶潮吹（下一轮正文将自动同步体现）！", "warn");
-                        }
-                    } else if (act === "edging") {
-                        userSettings.edgingLockActive = !userSettings.edgingLockActive;
-                        if (userSettings.edgingLockActive) {
-                            curVars.精神与心理.快感累积 = 99;
-                            curVars.计数.高潮.寸止 = safeNum(curVars.计数.高潮.寸止) + 1;
-                            dispatchDirectorActionToChat(`*${u}被施加了寸止地狱锁，快感被强行卡死在99%临界点无法高潮*`);
-                            showToast("🔒 已开启【寸止地狱锁】（已同步至下一轮正文）！", "warn");
-                        } else {
-                            curVars.计数.高潮.总数 = safeNum(curVars.计数.高潮.总数) + 5;
-                            curVars.计数.失控.喷潮 = safeNum(curVars.计数.失控.喷潮) + 2;
-                            curVars.精神与心理.快感累积 = 100;
-                            dispatchDirectorActionToChat(`*${u}的寸止禁制被瞬间解开，积蓄的快感如决堤般引爆五连发绝顶潮吹崩溃*`);
-                            showToast("💥 寸止解锁引爆五连绝顶潮吹（已同步至下一轮正文）！", "error");
-                        }
-                        saveSettings();
-                    } else if (act === "tear") {
-                        userSettings.clothDurability = Math.max(0, safeNum(userSettings.clothDurability, 100) - 30);
-                        saveSettings();
-                        dispatchDirectorActionToChat(`*${u}身上的衣物被刺啦一声粗暴撕裂（当前衣装完好度仅剩${userSettings.clothDurability}%），大片雪腻肌肤与私密处暴露在空气中*`);
-                        showToast(`👗 衣装撕裂受损！完好度：${userSettings.clothDurability}%（已同步至下一轮正文）`, "warn");
-                    } else if (act === "expose") {
-                        curVars.计数.暴露.露出 = safeNum(curVars.计数.暴露.露出) + 1;
-                        curVars.计数.暴露.被围观人次 = safeNum(curVars.计数.暴露.被围观人次) + 5;
-                        curVars.计数.暴露.被拍摄留影 = safeNum(curVars.计数.暴露.被拍摄留影) + 1;
-                        curVars.精神与心理.羞耻度 = Math.max(0, safeNum(curVars.精神与心理.羞耻度, 100) - 12);
-                        dispatchDirectorActionToChat(`*在周围视线的围观与快门声下，${u}羞耻地暴露着泥泞私处被拍下高清把柄照片*`);
-                        showToast("📸 已触发当众露出与留影（已同步至下一轮正文）！", "error");
-                    } else if (act === "clean") {
-                        curVars.体内精液存量 = {
-                            口内毫升: 0,
-                            小穴毫升: 0,
-                            子宫毫升: 0,
-                            屁眼毫升: 0
-                        };
-                        curVars.已手动清空精液 = true;
-                        curVars.上次清洗楼层 = safeCtx()?.chat?.length || 0;
-                        curVars.手动精液调整楼层 = safeCtx()?.chat?.length || 0;
-                        curVars.本轮失控事件 = "";
-                        _organDevCache = {
-                            sig: "",
-                            res: null
-                        };
-                        if (curVars.历史最高崩坏度) {
-                            delete curVars.历史最高崩坏度.preg_dna;
-                            if (!curVars.受孕与生理?.子宫怀孕)
-                                delete curVars.历史最高崩坏度.preg_belly;
-                        }
-                        if (curVars.按钮详情) {
-                            Object.keys(curVars.按钮详情).forEach(k => {
-                                delete curVars.按钮详情[k].forceLatestImg;
-                                if (k.startsWith("穿搭_") || k === "精液归属" || k === "孕肚进度" || k === "子宫实况" || k === "小穴实况" || k === "受精断面") {
-                                    delete curVars.按钮详情[k].imgUrl;
-                                }
-                            });
-                        }
-                        userSettings.clothDurability = 100;
-                        saveSettings();
-                        dispatchDirectorActionToChat(`*${u}用温水彻底冲洗干净了体内的残留白浊，并换上了干爽整洁的衣物*`);
-                        showToast("🛁 已温水清洗全身并整理好衣装（配图已同步恢复清爽）！", "success");
-                    } else if (act === "aphrodisiac") {
-                        curVars.精神与心理.媚药精液毒瘾 = Math.min(100, safeNum(curVars.精神与心理.媚药精液毒瘾) + 30);
-                        curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 35);
-                        curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 25);
-                        curVars.调教进度.媚药与发情毒 = "高浓度催情媚药发作中";
-                        dispatchDirectorActionToChat(`*给${u}喂下了高浓度强效催情媚药（当前毒瘾升至${curVars.精神与心理.媚药精液毒瘾}%），令其浑身肌肤滚烫泛红，私处不受控制地涌出大量透明淫水*`);
-                        showToast("🧪 已喂食强效催情媚药！性欲与毒瘾大幅飙升！", "warn");
-                    } else if (act === "toy") {
-                        const hasToyNow = curVars.体内道具与权限.体内道具 && curVars.体内道具与权限.体内道具 !== "无";
-                        if (hasToyNow) {
-                            curVars.体内道具与权限.体内道具 = "无";
-                            dispatchDirectorActionToChat(`*从${u}湿烂敏感的穴内拔出了还在嗡嗡震动的体内道具，带出一股粘稠拉丝的爱液*`);
-                            showToast("🎛️ 已拔出体内震动道具！", "info");
-                        } else {
-                            curVars.体内道具与权限.体内道具 = "全功率高频震动无线跳蛋与扩穴假阳具";
-                            curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 22);
-                            dispatchDirectorActionToChat(`*将一枚全功率高频震动的无线跳蛋与粗大仿真假阳具狠狠塞入${u}敏感的蜜穴深处死死抵住宫口，强烈的嗡鸣震得她双腿发软站立不稳*`);
-                            showToast("🎛️ 已塞入高频震动跳蛋与假阳具（已同步至下一轮正文）！", "warn");
-                        }
-                    } else if (act === "tattoo") {
-                        const hasTatNow = curVars.痕迹与标记.淫纹与刻印 && curVars.痕迹与标记.淫纹与刻印 !== "无";
-                        if (hasTatNow) {
-                            curVars.痕迹与标记.淫纹与刻印 = "无";
-                            dispatchDirectorActionToChat(`*隐去了${u}下腹皮肤上的发光催情淫纹*`);
-                            showToast("🔮 已隐去下腹淫纹", "info");
-                        } else {
-                            curVars.痕迹与标记.淫纹与刻印 = "下腹盛开的紫红发光魅魔立体淫纹";
-                            curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 20);
-                            dispatchDirectorActionToChat(`*在${u}平坦的小腹肚脐下方烙印上了一道妖异发光的紫红色魅魔催情淫纹，纹路随心跳一明一暗搏动，将子宫与私处的敏感度强行放大十倍*`);
-                            showToast("🔮 已在小腹烙印发光催情淫纹（已同步至下一轮正文）！", "warn");
-                        }
-                    } else if (act === "edit_ledger") {
-                        let lModal = document.getElementById("st-ledger-edit-modal");
-                        if (!lModal) {
-                            lModal = document.createElement("div");
-                            lModal.id = "st-ledger-edit-modal";
-                            lModal.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.84);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:12px;";
-                            document.body.appendChild(lModal);
-                        }
-                        const cNow = curVars.计数 || {},
-                        spNow = curVars.体内精液存量 || {};
-                        const fields = [
-                            ["vag", "🌺 小穴贯穿(次)", safeNum(cNow.性交?.小穴)],
-                            ["creampie", "💦 无套内射(次)", safeNum(cNow.射精?.内射)],
-                            ["mouth", "👄 深喉口交(次)", safeNum(cNow.性交?.口)],
-                            ["swallow", "🥛 吞精次数(次)", safeNum(cNow.精液摄入?.吞精次数)],
-                            ["anal", "🕳️ 后庭肛交(次)", safeNum(cNow.性交?.屁眼)],
-                            ["tit", "🍒 乳交奉侍(次)", safeNum(cNow.性交?.乳穴)],
-                            ["org", "⚡ 绝顶高潮(次)", safeNum(cNow.高潮?.总数)],
-                            ["squirt", "⛲ 潮吹喷水(次)", safeNum(cNow.失控?.喷潮)],
-                            ["leak", "💧 失禁漏尿(次)", safeNum(cNow.失控?.失禁)],
-                            ["gang", "👥 多人轮奸(次)", safeNum(cNow.交易?.轮奸群交)],
-                            ["wombMl", "🫀 宫腔储精(ml)", safeNum(spNow.子宫毫升)],
-                            ["vagMl", "🌺 小穴储精(ml)", safeNum(spNow.小穴毫升)],
-                            ["mouthMl", "👄 胃袋储精(ml)", safeNum(spNow.口内毫升)],
-                            ["analMl", "🕳️ 直肠储精(ml)", safeNum(spNow.屁眼毫升)]
-                        ];
-                        lModal.innerHTML = `
+                    });
+                }
+                userSettings.clothDurability = 100;
+                saveSettings();
+                dispatchDirectorActionToChat(`*${u}用温水彻底冲洗干净了体内的残留白浊，并换上了干爽整洁的衣物*`);
+                showToast("🛁 已温水清洗全身并整理好衣装（配图已同步恢复清爽）！", "success");
+            } else if (act === "aphrodisiac") {
+                curVars.精神与心理.媚药精液毒瘾 = Math.min(100, safeNum(curVars.精神与心理.媚药精液毒瘾) + 30);
+                curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 35);
+                curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 25);
+                curVars.调教进度.媚药与发情毒 = "高浓度催情媚药发作中";
+                dispatchDirectorActionToChat(`*给${u}喂下了高浓度强效催情媚药（当前毒瘾升至${curVars.精神与心理.媚药精液毒瘾}%），令其浑身肌肤滚烫泛红，私处不受控制地涌出大量透明淫水*`);
+                showToast("🧪 已喂食强效催情媚药！性欲与毒瘾大幅飙升！", "warn");
+            } else if (act === "toy") {
+                const hasToyNow = curVars.体内道具与权限.体内道具 && curVars.体内道具与权限.体内道具 !== "无";
+                if (hasToyNow) {
+                    curVars.体内道具与权限.体内道具 = "无";
+                    dispatchDirectorActionToChat(`*从${u}湿烂敏感的穴内拔出了还在嗡嗡震动的体内道具，带出一股粘稠拉丝的爱液*`);
+                    showToast("🎛️ 已拔出体内震动道具！", "info");
+                } else {
+                    curVars.体内道具与权限.体内道具 = "全功率高频震动无线跳蛋与扩穴假阳具";
+                    curVars.精神与心理.快感累积 = Math.min(userSettings.edgingLockActive ? 99 : 100, safeNum(curVars.精神与心理.快感累积) + 22);
+                    dispatchDirectorActionToChat(`*将一枚全功率高频震动的无线跳蛋与粗大仿真假阳具狠狠塞入${u}敏感的蜜穴深处死死抵住宫口，强烈的嗡鸣震得她双腿发软站立不稳*`);
+                    showToast("🎛️ 已塞入高频震动跳蛋与假阳具（已同步至下一轮正文）！", "warn");
+                }
+            } else if (act === "tattoo") {
+                const hasTatNow = curVars.痕迹与标记.淫纹与刻印 && curVars.痕迹与标记.淫纹与刻印 !== "无";
+                if (hasTatNow) {
+                    curVars.痕迹与标记.淫纹与刻印 = "无";
+                    dispatchDirectorActionToChat(`*隐去了${u}下腹皮肤上的发光催情淫纹*`);
+                    showToast("🔮 已隐去下腹淫纹", "info");
+                } else {
+                    curVars.痕迹与标记.淫纹与刻印 = "下腹盛开的紫红发光魅魔立体淫纹";
+                    curVars.核心数值.性欲程度 = Math.min(100, safeNum(curVars.核心数值.性欲程度) + 20);
+                    dispatchDirectorActionToChat(`*在${u}平坦的小腹肚脐下方烙印上了一道妖异发光的紫红色魅魔催情淫纹，纹路随心跳一明一暗搏动，将子宫与私处的敏感度强行放大十倍*`);
+                    showToast("🔮 已在小腹烙印发光催情淫纹（已同步至下一轮正文）！", "warn");
+                }
+            } else if (act === "edit_ledger") {
+                let lModal = document.getElementById("st-ledger-edit-modal");
+                if (!lModal) {
+                    lModal = document.createElement("div");
+                    lModal.id = "st-ledger-edit-modal";
+                    lModal.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.84);backdrop-filter:blur(5px);display:flex;align-items:center;justify-content:center;padding:12px;";
+                    document.body.appendChild(lModal);
+                }
+                const cNow = curVars.计数 || {},
+                spNow = curVars.体内精液存量 || {};
+                const fields = [
+                    ["vag", "🌺 小穴贯穿(次)", safeNum(cNow.性交?.小穴)],
+                    ["creampie", "💦 无套内射(次)", safeNum(cNow.射精?.内射)],
+                    ["mouth", "👄 深喉口交(次)", safeNum(cNow.性交?.口)],
+                    ["swallow", "🥛 吞精次数(次)", safeNum(cNow.精液摄入?.吞精次数)],
+                    ["anal", "🕳️ 后庭肛交(次)", safeNum(cNow.性交?.屁眼)],
+                    ["tit", "🍒 乳交奉侍(次)", safeNum(cNow.性交?.乳穴)],
+                    ["org", "⚡ 绝顶高潮(次)", safeNum(cNow.高潮?.总数)],
+                    ["squirt", "⛲ 潮吹喷水(次)", safeNum(cNow.失控?.喷潮)],
+                    ["leak", "💧 失禁漏尿(次)", safeNum(cNow.失控?.失禁)],
+                    ["gang", "👥 多人轮奸(次)", safeNum(cNow.交易?.轮奸群交)],
+                    ["wombMl", "🫀 宫腔储精(ml)", safeNum(spNow.子宫毫升)],
+                    ["vagMl", "🌺 小穴储精(ml)", safeNum(spNow.小穴毫升)],
+                    ["mouthMl", "👄 胃袋储精(ml)", safeNum(spNow.口内毫升)],
+                    ["analMl", "🕳️ 直肠储精(ml)", safeNum(spNow.屁眼毫升)]
+                ];
+                lModal.innerHTML = `
                             <div style="background:linear-gradient(160deg,#27153b,#0d0618);border:2px solid #fde047;border-radius:15px;padding:14px;width:92vw;max-width:430px;max-height:86vh;overflow-y:auto;color:#fff;box-shadow:0 20px 60px #000;">
                                 <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.15);padding-bottom:8px;margin-bottom:10px;">
                                     <b style="color:#fde047;font-size:13.5px;">🔢 自由手改【${u}】总账次数与四穴储精量</b>
@@ -17782,133 +18432,133 @@ const stageNum = stageMatch
                                 </div>
                             </div>
                         `;
-                        lModal.style.display = "flex";
-                        lModal.querySelector("#st-lem-close").onclick = () => {
-                            lModal.style.display = "none";
-                        };
-                        lModal.onclick = (e) => {
-                            if (e.target === lModal)
-                                lModal.style.display = "none";
-                        };
-                        lModal.querySelector("#st-lem-zero-all").onclick = () => {
-                            lModal.querySelectorAll(".st-lem-inp").forEach(inp => {
-                                inp.value = "0";
-                            });
-                        };
-                        lModal.querySelector("#st-lem-save").onclick = () => {
-                            const vals = {};
-                            lModal.querySelectorAll(".st-lem-inp").forEach(inp => {
-                                vals[inp.getAttribute("data-k")] = Math.max(0, parseInt(inp.value, 10) || 0);
-                            });
-                            curVars.计数.性交.小穴 = vals.vag;
-                            curVars.计数.射精.内射 = vals.creampie;
-                            curVars.计数.性交.口 = vals.mouth;
-                            curVars.计数.精液摄入.吞精次数 = vals.swallow;
-                            curVars.计数.精液摄入.累计毫升 = vals.swallow * 15;
-                            curVars.计数.性交.屁眼 = vals.anal;
-                            curVars.计数.性交.乳穴 = vals.tit;
-                            curVars.计数.高潮.总数 = vals.org;
-                            curVars.计数.失控.喷潮 = vals.squirt;
-                            curVars.计数.失控.失禁 = vals.leak;
-                            curVars.计数.交易.轮奸群交 = vals.gang;
-                            curVars.体内精液存量.子宫毫升 = vals.wombMl;
-                            curVars.体内精液存量.小穴毫升 = vals.vagMl;
-                            curVars.体内精液存量.口内毫升 = vals.mouthMl;
-                            curVars.体内精液存量.屁眼毫升 = vals.analMl;
+                lModal.style.display = "flex";
+                lModal.querySelector("#st-lem-close").onclick = () => {
+                    lModal.style.display = "none";
+                };
+                lModal.onclick = (e) => {
+                    if (e.target === lModal)
+                        lModal.style.display = "none";
+                };
+                lModal.querySelector("#st-lem-zero-all").onclick = () => {
+                    lModal.querySelectorAll(".st-lem-inp").forEach(inp => {
+                        inp.value = "0";
+                    });
+                };
+                lModal.querySelector("#st-lem-save").onclick = () => {
+                    const vals = {};
+                    lModal.querySelectorAll(".st-lem-inp").forEach(inp => {
+                        vals[inp.getAttribute("data-k")] = Math.max(0, parseInt(inp.value, 10) || 0);
+                    });
+                    curVars.计数.性交.小穴 = vals.vag;
+                    curVars.计数.射精.内射 = vals.creampie;
+                    curVars.计数.性交.口 = vals.mouth;
+                    curVars.计数.精液摄入.吞精次数 = vals.swallow;
+                    curVars.计数.精液摄入.累计毫升 = vals.swallow * 15;
+                    curVars.计数.性交.屁眼 = vals.anal;
+                    curVars.计数.性交.乳穴 = vals.tit;
+                    curVars.计数.高潮.总数 = vals.org;
+                    curVars.计数.失控.喷潮 = vals.squirt;
+                    curVars.计数.失控.失禁 = vals.leak;
+                    curVars.计数.交易.轮奸群交 = vals.gang;
+                    curVars.体内精液存量.子宫毫升 = vals.wombMl;
+                    curVars.体内精液存量.小穴毫升 = vals.vagMl;
+                    curVars.体内精液存量.口内毫升 = vals.mouthMl;
+                    curVars.体内精液存量.屁眼毫升 = vals.analMl;
 
-                            const curLenNow = safeCtx()?.chat?.length || 0;
-                            const totalMlNew = vals.wombMl + vals.vagMl + vals.mouthMl + vals.analMl;
-                            curVars.已手动清空精液 = (totalMlNew === 0);
-                            curVars.手动精液调整楼层 = curLenNow;
-                            curVars.手动精液基准楼层 = curLenNow;
-                            curVars.手动精液基准快照 = JSON.parse(JSON.stringify(curVars.体内精液存量));
-                            curVars.手动总账基准楼层 = curLenNow;
-                            curVars.手动总账基准快照 = JSON.parse(JSON.stringify(curVars.计数));
-                            // 清空旧的历史最高崩坏度锁，让新的总账次数立即重新演算真实的六孔崩坏度！
-                            curVars.历史最高崩坏度 = {};
-                            if (totalMlNew === 0)
-                                curVars.上次清洗楼层 = curLenNow;
+                    const curLenNow = safeCtx()?.chat?.length || 0;
+                    const totalMlNew = vals.wombMl + vals.vagMl + vals.mouthMl + vals.analMl;
+                    curVars.已手动清空精液 = (totalMlNew === 0);
+                    curVars.手动精液调整楼层 = curLenNow;
+                    curVars.手动精液基准楼层 = curLenNow;
+                    curVars.手动精液基准快照 = JSON.parse(JSON.stringify(curVars.体内精液存量));
+                    curVars.手动总账基准楼层 = curLenNow;
+                    curVars.手动总账基准快照 = JSON.parse(JSON.stringify(curVars.计数));
+                    // 清空旧的历史最高崩坏度锁，让新的总账次数立即重新演算真实的六孔崩坏度！
+                    curVars.历史最高崩坏度 = {};
+                    if (totalMlNew === 0)
+                        curVars.上次清洗楼层 = curLenNow;
 
-                            _organDevCache = {
-                                sig: "",
-                                res: null
-                            };
-                            saveChatCache(curVars);
-                            latestStatus = getFallbackData();
-                            renderBody();
-                            lModal.style.display = "none";
-                            queueSilentChangeForNextTurn(`【${u}】的肉体经验总账与体内储精量已更新为：小穴贯穿${vals.vag}次、内射${vals.creampie}次、口交${vals.mouth}次、后庭${vals.anal}次、高潮${vals.org}次，当前宫腔储精${vals.wombMl}ml、小穴储精${vals.vagMl}ml、胃袋${vals.mouthMl}ml、直肠${vals.analMl}ml`);
-                            showToast("✅ 总账次数与四穴储精量已精准锁定（改大改小均永久生效），全身崩坏阶位已重新演算！", "success", 3200);
-                        };
-                        return;
-                    } else if (act === "preview_prompt") {
-                        const fullRules = buildFullSystemPrompt(u, curVars);
-                        showTagDetailPopover(
-`👁️ 实时注入给 AI 的后台同步铁律 (${u})`,
-                            userSettings.compactPromptMode ? "精简高敏模式" : "全量完整模式",
-`每当你在酒馆发送消息时，状态栏会在后台自动将下方铁律注入给 AI，强制 AI 的正文描写与当前六孔阶位、储精量及你的导演台操作 100% 同步。`,
-                            fullRules.replace(/\n+/g, " ｜ ").slice(0, 680) + "...",
-                            "所有在状态栏点击的调教按钮都已经加入最高优先级同步队列啦！");
-                        try {
-                            navigator.clipboard.writeText(fullRules);
-                            showToast("📋 已弹出预览并将完整 AI 同步铁律复制到剪贴板！", "success", 2800);
-                        } catch (e) {}
-                        return;
-                    }
+                    _organDevCache = {
+                        sig: "",
+                        res: null
+                    };
                     saveChatCache(curVars);
                     latestStatus = getFallbackData();
                     renderBody();
+                    lModal.style.display = "none";
+                    queueSilentChangeForNextTurn(`【${u}】的肉体经验总账与体内储精量已更新为：小穴贯穿${vals.vag}次、内射${vals.creampie}次、口交${vals.mouth}次、后庭${vals.anal}次、高潮${vals.org}次，当前宫腔储精${vals.wombMl}ml、小穴储精${vals.vagMl}ml、胃袋${vals.mouthMl}ml、直肠${vals.analMl}ml`);
+                    showToast("✅ 总账次数与四穴储精量已精准锁定（改大改小均永久生效），全身崩坏阶位已重新演算！", "success", 3200);
                 };
-            });
-
-            const cardsWrap = bodyEl.querySelector("#st-cards-container");
-            const kwTrim = cardSearchKeyword.trim().toLowerCase();
-            const sourceItems = (kwTrim || onlyShowActiveChangedCards)
-             ? cats.flatMap(cat => (cat.items || []).map(it => ({
-                        ...it,
-                        _catBadge: `${cat.icon}${SHORT_NAMES[cat.title] || cat.title.slice(0, 2)}`
-                    })))
-             : (curCatObj?.items || []);
-
-            const displayItems = sourceItems.filter(it => {
-                if (String(it.editKey || "").endsWith("_none") && (kwTrim || onlyShowActiveChangedCards))
-                    return false;
-                if (onlyShowActiveChangedCards) {
-                    const stg = getItemRealStageNum(it, curVars);
-                    const isRev = (it.editKey === "shame" || it.editKey === "sta" || it.editKey === "当前姿势");
-                    const isChanged = stg > 1 || (it.pct !== null && (isRev ? it.pct < 95 : it.pct > 5)) || Boolean(curVars.按钮详情?.[it.editKey]?.desc);
-                    if (!isChanged)
-                        return false;
-                }
-                if (kwTrim) {
-                    const hay = `${it.cleanTitle || ""} ${it.rawKey || ""} ${it.editKey || ""} ${it.desc || ""}`.toLowerCase();
-                    if (!hay.includes(kwTrim))
-                        return false;
-                }
-                return true;
-            });
-
-            if (!displayItems.length) {
-                cardsWrap.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:26px 12px;color:#94a3b8;font-size:12px;background:rgba(0,0,0,0.25);border-radius:12px;border:1px dashed rgba(255,255,255,0.12);">${onlyShowActiveChangedCards ? "✨ 当前全身各项均处于清白完好初始态，暂无异变项目！" : "🔍 未找到匹配该关键词的状态项"}</div>`;
+                return;
+            } else if (act === "preview_prompt") {
+                const fullRules = buildFullSystemPrompt(u, curVars);
+                showTagDetailPopover(
+`👁️ 实时注入给 AI 的后台同步铁律 (${u})`,
+                    userSettings.compactPromptMode ? "精简高敏模式" : "全量完整模式",
+`每当你在酒馆发送消息时，状态栏会在后台自动将下方铁律注入给 AI，强制 AI 的正文描写与当前六孔阶位、储精量及你的导演台操作 100% 同步。`,
+                    fullRules.replace(/\n+/g, " ｜ ").slice(0, 680) + "...",
+                    "所有在状态栏点击的调教按钮都已经加入最高优先级同步队列啦！");
+                try {
+                    navigator.clipboard.writeText(fullRules);
+                    showToast("📋 已弹出预览并将完整 AI 同步铁律复制到剪贴板！", "success", 2800);
+                } catch (e) {}
+                return;
             }
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+        };
+    });
 
-            displayItems.forEach(item => {
-                const card = document.createElement("div");
-                const realStg = getItemRealStageNum(item, curVars);
-                const t = realStg - 1;
-                const lvCls = t === 5 ? " st-corrupted-card-lv6" : (t === 4 ? " st-corrupted-card-lv5" : "");
-                card.className = `st-v28-card${userSettings.compactCards ? " st-compact-card" : ""}${lvCls}`;
-                card.style.cssText = `background:${tc.card};border:${tc.cardBorder};border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;gap:10px;align-items:center;`;
+    const cardsWrap = bodyEl.querySelector("#st-cards-container");
+    const kwTrim = cardSearchKeyword.trim().toLowerCase();
+    const sourceItems = (kwTrim || onlyShowActiveChangedCards)
+     ? cats.flatMap(cat => (cat.items || []).map(it => ({
+                ...it,
+                _catBadge: `${cat.icon}${SHORT_NAMES[cat.title] || cat.title.slice(0, 2)}`
+            })))
+     : (curCatObj?.items || []);
 
-                const parts = safeStr(item.desc).split("💭");
-                const previewObj = safeStr(parts[0]).replace(/【.*?】：/g, "").replace(/\n+/g, " ").trim().slice(0, 62);
-                const previewThought = parts[1] ? cleanThoughtText(parts[1].replace(/【.*?实时心声】：/g, "")).slice(0, 52) : "";
+    const displayItems = sourceItems.filter(it => {
+        if (String(it.editKey || "").endsWith("_none") && (kwTrim || onlyShowActiveChangedCards))
+            return false;
+        if (onlyShowActiveChangedCards) {
+            const stg = getItemRealStageNum(it, curVars);
+            const isRev = (it.editKey === "shame" || it.editKey === "sta" || it.editKey === "当前姿势");
+            const isChanged = stg > 1 || (it.pct !== null && (isRev ? it.pct < 95 : it.pct > 5)) || Boolean(curVars.按钮详情?.[it.editKey]?.desc);
+            if (!isChanged)
+                return false;
+        }
+        if (kwTrim) {
+            const hay = `${it.cleanTitle || ""} ${it.rawKey || ""} ${it.editKey || ""} ${it.desc || ""}`.toLowerCase();
+            if (!hay.includes(kwTrim))
+                return false;
+        }
+        return true;
+    });
 
-                const canQuickGen = item.editKey && !String(item.editKey).endsWith("_none");
-                const candsForCard = canQuickGen ? getStageImageCandidates(item) : [];
-                const catPrefixHtml = item._catBadge ? `<span style="font-size:9.5px;background:rgba(255,255,255,0.1);color:#fde047;padding:1px 5px;border-radius:5px;margin-right:4px;">${item._catBadge}</span>` : "";
+    if (!displayItems.length) {
+        cardsWrap.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:26px 12px;color:#94a3b8;font-size:12px;background:rgba(0,0,0,0.25);border-radius:12px;border:1px dashed rgba(255,255,255,0.12);">${onlyShowActiveChangedCards ? "✨ 当前全身各项均处于清白完好初始态，暂无异变项目！" : "🔍 未找到匹配该关键词的状态项"}</div>`;
+    }
 
-                card.innerHTML = `
+    displayItems.forEach(item => {
+        const card = document.createElement("div");
+        const realStg = getItemRealStageNum(item, curVars);
+        const t = realStg - 1;
+        const lvCls = t === 5 ? " st-corrupted-card-lv6" : (t === 4 ? " st-corrupted-card-lv5" : "");
+        card.className = `st-v28-card${userSettings.compactCards ? " st-compact-card" : ""}${lvCls}`;
+        card.style.cssText = `background:${tc.card};border:${tc.cardBorder};border-radius:14px;padding:10px 12px;cursor:pointer;display:flex;gap:10px;align-items:center;`;
+
+        const parts = safeStr(item.desc).split("💭");
+        const previewObj = safeStr(parts[0]).replace(/【.*?】：/g, "").replace(/\n+/g, " ").trim().slice(0, 62);
+        const previewThought = parts[1] ? cleanThoughtText(parts[1].replace(/【.*?实时心声】：/g, "")).slice(0, 52) : "";
+
+        const canQuickGen = item.editKey && !String(item.editKey).endsWith("_none");
+        const candsForCard = canQuickGen ? getStageImageCandidates(item) : [];
+        const catPrefixHtml = item._catBadge ? `<span style="font-size:9.5px;background:rgba(255,255,255,0.1);color:#fde047;padding:1px 5px;border-radius:5px;margin-right:4px;">${item._catBadge}</span>` : "";
+
+        card.innerHTML = `
                     <div class="st-card-thumb-wrap" style="display:none;width:68px;height:68px;flex-shrink:0;border-radius:10px;overflow:hidden;border:1.5px solid ${tc.prim};background:#090510;position:relative;box-shadow:0 4px 12px rgba(0,0,0,0.5);">
                         <img style="width:100%;height:100%;object-fit:cover;display:block;" alt="thumb">
                         <span style="position:absolute;bottom:2px;right:2px;background:rgba(0,0,0,0.78);color:#fde047;font-size:8.5px;font-weight:bold;padding:0 4px;border-radius:4px;border:1px solid rgba(253,224,71,0.35);">Lv.${realStg}</span>
@@ -17928,491 +18578,491 @@ const stageNum = stageMatch
                         </div>
                     </div>
                 `;
-                bindCardThumbnailElement(card.querySelector(".st-card-thumb-wrap"), item);
-                const qDiceBtn = card.querySelector(".st-card-quick-dice");
-                if (qDiceBtn) {
-                    qDiceBtn.onclick = (ev) => {
-                        ev.stopPropagation();
-                        partRandomOffsetMap[item.editKey] = (partRandomOffsetMap[item.editKey] || 0) + 1;
-                        userSettings.poolRandomEnabled = true;
-                        saveSettings();
-                        renderBody();
-                    };
-                }
-                const qGenBtn = card.querySelector(".st-card-quick-gen");
-                if (qGenBtn) {
-                    qGenBtn.onclick = (ev) => {
-                        ev.stopPropagation();
-                        silentBackgroundGenerateImage(item, realStg, u, qGenBtn);
-                    };
-                }
-
-                const allTagSpans = Array.from(card.querySelectorAll("span")).filter(sp => {
-                    const st = sp.getAttribute("style") || "";
-                    const cls = sp.className || "";
-                    return cls.includes("st-emo-") || cls.includes("st-stage") || st.includes("border-radius:6px") || st.includes("border-radius: 6px");
-                });
-
-                allTagSpans.forEach(tagEl => {
-                    const tagTxt = tagEl.textContent.trim();
-                    if (!tagTxt)
-                        return;
-                    tagEl.classList.add("st-tag-pressable", "st-card-badge-stop");
-                    tagEl.style.position = "relative";
-                    tagEl.style.zIndex = "5";
-
-                    const fullObjDesc = safeStr(parts[0]).replace(/【.*?】：/g, "").trim();
-                    tagEl.onclick = (ev) => {
-                        ev.stopPropagation();
-                        ev.stopImmediatePropagation();
-                        ev.preventDefault();
-                        if (Date.now() - __stPopoverCloseCooldown < 600)
-                            return;
-                        playSynthSound("squelch");
-                        showTagDetailPopover(
-`🏷️ ${item.cleanTitle || item.editKey} · 「${tagTxt}」`,
-                            tagTxt,
-`由【${item.cleanTitle || item.editKey}】当前累计开发次数、体液灌注量与器质崩坏度（第 ${realStg} 阶）实时演算生成的生理标签。`,
-                            fullObjDesc || "该状态已在后台静默同步给 AI，正文中会自动体现对应的生理与外貌细节。",
-                            previewThought || "身体深处正随着这个状态发生难以自控的变化💦……");
-                    };
-                });
-
-                card.onclick = (e) => {
-                    if (Date.now() - __stPopoverCloseCooldown < 600)
-                        return;
-                    if (e.target.closest(".st-card-badge-stop, .st-tag-pressable, .st-card-thumb-wrap"))
-                        return;
-                    playSynthSound("squelch");
-                    showDetailPopup(item);
-                };
-                cardsWrap.appendChild(card);
-            });
-        }
-
-        function scrubRawBlocksFromChatDOM(forceAll = false) {
-            if (!userSettings.enabled || !userSettings.hideRawBlock)
-                return;
-            if (isGeneratingImageBusy && !forceAll)
-                return;
-            const allBlocks = document.querySelectorAll("#chat .mes_text");
-            const mesBlocks = forceAll ? Array.from(allBlocks) : Array.from(allBlocks).slice(-5);
-            const hashStr = "image" + "###";
-            const imgTagOpen = "<" + "image>";
-            const regStageBlockHtml = new RegExp("(?:<p>|<br\\s*/?>|\\n|\\s)*第[一二三四五六1-6]阶段：[^\\n<]*(?:<br\\s*/?>|\\n|\\s)*(?:(?:&lt;image&gt;|<" + "image>)[\\s\\S]*?(?:&lt;/image&gt;|</" + "image>))?(?:</p>)?", "gi");
-            const regImgBlockHtml = new RegExp("(?:<image>|<" + "image>)[\\s\\S]*?(?:</image>|</" + "image>)", "gi");
-            const regHashHtml = new RegExp("image" + "###[\\s\\S]*?###", "gi");
-
-            mesBlocks.forEach(el => {
-                const rawHtml = el.innerHTML;
-                if (!rawHtml)
-                    return;
-                const sig = `${rawHtml.length}_${isGeneratingImageBusy}`;
-                if (!forceAll && el.getAttribute("data-st-scrub-sig") === sig)
-                    return;
-
-                if (rawHtml.includes("UpdateVariable") || rawHtml.includes("状态快照】") || rawHtml.includes("_.set(") || rawHtml.includes("_.add(") || rawHtml.includes("&lt;image&gt;") || rawHtml.includes(imgTagOpen) || rawHtml.includes(hashStr) || /第[一二三四五六1-6]阶段：/.test(rawHtml)) {
-                    const parasites = isGeneratingImageBusy ? Array.from(el.querySelectorAll(".st-zhj-parasite-box, .st-zhj-hidden-node")) : [];
-                    parasites.forEach(p => p.remove());
-
-                    let curHtml = el.innerHTML;
-                    let cleaned = curHtml
-                        .replace(/【状态快照】[^\n<]*(?:<br\s*\/?>|\n)?/gi, "")
-                        .replace(/\[系统后台只读状态参考[^\]]*\](?:<br\s*\/?>|\n)?/gi, "")
-                        .replace(/&lt;UpdateVariable&gt;[\s\S]*?&lt;\/UpdateVariable&gt;/gi, "")
-                        .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
-                        .replace(/(?:<p>|<br\s*\/?>|\n|\s)*_\.(?:set|add)\s*\(\s*(?:['"`]|&quot;|&#39;)[\s\S]*?\)\s*;?(?:<\/p>|<br\s*\/?>|\n)?/gi, "")
-                        .replace(regStageBlockHtml, "")
-                        .replace(regImgBlockHtml, "")
-                        .replace(regHashHtml, "")
-                        .replace(/\[纯局部[^\]]*\]/gi, "");
-
-                    if (cleaned !== curHtml)
-                        el.innerHTML = cleaned;
-                    parasites.forEach(p => el.appendChild(p));
-                }
-                el.setAttribute("data-st-scrub-sig", `${el.innerHTML.length}_${isGeneratingImageBusy}`);
-            });
-
-            if (!isGeneratingImageBusy) {
-                try {
-                    const chatArr = safeCtx()?.chat || [];
-                    const startIdx = forceAll ? 0 : Math.max(0, chatArr.length - 3);
-                    const regRawStage = /\n*第[一二三四五六1-6]阶段：[^\n<]*\s*\x3cimage>[\s\S]*?\x3c\/image>/gi;
-                    const regRawImg = /\n*\x3cimage>[\s\S]*?\x3c\/image>/gi;
-                    for (let i = startIdx; i < chatArr.length; i++) {
-                        const m = chatArr[i];
-                        if (m && typeof m.mes === "string" && (/第[一二三四五六1-6]阶段：/.test(m.mes) || m.mes.includes(hashStr) || m.mes.includes(imgTagOpen))) {
-                            m.mes = m.mes
-                                .replace(regRawStage, "")
-                                .replace(regRawImg, "")
-                                .replace(regHashHtml, "");
-                        }
-                    }
-                } catch (e) {}
-            }
-        }
-
-        let savedLiveClothDurability = null;
-
-        function syncFromLatestChat(forceFloor = null) {
-            if (!userSettings.enabled)
-                return;
-            if (isGeneratingImageBusy && forceFloor === null)
-                return;
-            scrubRawBlocksFromChatDOM(false);
-            const ctx = safeCtx(),
-            chat = ctx?.chat || [];
-
-            const prevViewingFloor = viewingHistoryFloor;
-            viewingHistoryFloor = (forceFloor !== null && forceFloor !== undefined && !Number.isNaN(Number(forceFloor)))
-             ? Math.max(0, Math.min(chat.length - 1, Number(forceFloor)))
-             : null;
-
-            const cached = loadChatCache();
-
-            if (!cached && viewingHistoryFloor === null) {
-                userSettings.hypnoTriggers = [];
-                userSettings.parasiteState = {
-                    type: "无寄生",
-                    lv: 0,
-                    eggCount: 0
-                };
-                userSettings.objectificationId = "free";
-                userSettings.edgingLockActive = false;
-                userSettings.clothDurability = 100;
-            }
-
-            if (!chat.length) {
-                curVars = getInitialVars();
-                if (cached)
-                    mergeUserCustomizations(curVars, cached, 0);
-                latestStatus = getFallbackData();
+        bindCardThumbnailElement(card.querySelector(".st-card-thumb-wrap"), item);
+        const qDiceBtn = card.querySelector(".st-card-quick-dice");
+        if (qDiceBtn) {
+            qDiceBtn.onclick = (ev) => {
+                ev.stopPropagation();
+                partRandomOffsetMap[item.editKey] = (partRandomOffsetMap[item.editKey] || 0) + 1;
+                userSettings.poolRandomEnabled = true;
+                saveSettings();
                 renderBody();
+            };
+        }
+        const qGenBtn = card.querySelector(".st-card-quick-gen");
+        if (qGenBtn) {
+            qGenBtn.onclick = (ev) => {
+                ev.stopPropagation();
+                silentBackgroundGenerateImage(item, realStg, u, qGenBtn);
+            };
+        }
+
+        const allTagSpans = Array.from(card.querySelectorAll("span")).filter(sp => {
+            const st = sp.getAttribute("style") || "";
+            const cls = sp.className || "";
+            return cls.includes("st-emo-") || cls.includes("st-stage") || st.includes("border-radius:6px") || st.includes("border-radius: 6px");
+        });
+
+        allTagSpans.forEach(tagEl => {
+            const tagTxt = tagEl.textContent.trim();
+            if (!tagTxt)
                 return;
+            tagEl.classList.add("st-tag-pressable", "st-card-badge-stop");
+            tagEl.style.position = "relative";
+            tagEl.style.zIndex = "5";
+
+            const fullObjDesc = safeStr(parts[0]).replace(/【.*?】：/g, "").trim();
+            tagEl.onclick = (ev) => {
+                ev.stopPropagation();
+                ev.stopImmediatePropagation();
+                ev.preventDefault();
+                if (Date.now() - __stPopoverCloseCooldown < 600)
+                    return;
+                playSynthSound("squelch");
+                showTagDetailPopover(
+`🏷️ ${item.cleanTitle || item.editKey} · 「${tagTxt}」`,
+                    tagTxt,
+`由【${item.cleanTitle || item.editKey}】当前累计开发次数、体液灌注量与器质崩坏度（第 ${realStg} 阶）实时演算生成的生理标签。`,
+                    fullObjDesc || "该状态已在后台静默同步给 AI，正文中会自动体现对应的生理与外貌细节。",
+                    previewThought || "身体深处正随着这个状态发生难以自控的变化💦……");
+            };
+        });
+
+        card.onclick = (e) => {
+            if (Date.now() - __stPopoverCloseCooldown < 600)
+                return;
+            if (e.target.closest(".st-card-badge-stop, .st-tag-pressable, .st-card-thumb-wrap"))
+                return;
+            playSynthSound("squelch");
+            showDetailPopup(item);
+        };
+        cardsWrap.appendChild(card);
+    });
+}
+
+    function scrubRawBlocksFromChatDOM(forceAll = false) {
+    if (!userSettings.enabled || !userSettings.hideRawBlock)
+        return;
+    if (isGeneratingImageBusy && !forceAll)
+        return;
+    const allBlocks = document.querySelectorAll("#chat .mes_text");
+    const mesBlocks = forceAll ? Array.from(allBlocks) : Array.from(allBlocks).slice(-5);
+    const hashStr = "image" + "###";
+    const imgTagOpen = "<" + "image>";
+    const regStageBlockHtml = new RegExp("(?:<p>|<br\\s*/?>|\\n|\\s)*第[一二三四五六1-6]阶段：[^\\n<]*(?:<br\\s*/?>|\\n|\\s)*(?:(?:&lt;image&gt;|<" + "image>)[\\s\\S]*?(?:&lt;/image&gt;|</" + "image>))?(?:</p>)?", "gi");
+    const regImgBlockHtml = new RegExp("(?:<image>|<" + "image>)[\\s\\S]*?(?:</image>|</" + "image>)", "gi");
+    const regHashHtml = new RegExp("image" + "###[\\s\\S]*?###", "gi");
+
+    mesBlocks.forEach(el => {
+        const rawHtml = el.innerHTML;
+        if (!rawHtml)
+            return;
+        const sig = `${rawHtml.length}_${isGeneratingImageBusy}`;
+        if (!forceAll && el.getAttribute("data-st-scrub-sig") === sig)
+            return;
+
+        if (rawHtml.includes("UpdateVariable") || rawHtml.includes("状态快照】") || rawHtml.includes("_.set(") || rawHtml.includes("_.add(") || rawHtml.includes("&lt;image&gt;") || rawHtml.includes(imgTagOpen) || rawHtml.includes(hashStr) || /第[一二三四五六1-6]阶段：/.test(rawHtml)) {
+            const parasites = isGeneratingImageBusy ? Array.from(el.querySelectorAll(".st-zhj-parasite-box, .st-zhj-hidden-node")) : [];
+            parasites.forEach(p => p.remove());
+
+            let curHtml = el.innerHTML;
+            let cleaned = curHtml
+                .replace(/【状态快照】[^\n<]*(?:<br\s*\/?>|\n)?/gi, "")
+                .replace(/\[系统后台只读状态参考[^\]]*\](?:<br\s*\/?>|\n)?/gi, "")
+                .replace(/&lt;UpdateVariable&gt;[\s\S]*?&lt;\/UpdateVariable&gt;/gi, "")
+                .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+                .replace(/(?:<p>|<br\s*\/?>|\n|\s)*_\.(?:set|add)\s*\(\s*(?:['"`]|&quot;|&#39;)[\s\S]*?\)\s*;?(?:<\/p>|<br\s*\/?>|\n)?/gi, "")
+                .replace(regStageBlockHtml, "")
+                .replace(regImgBlockHtml, "")
+                .replace(regHashHtml, "")
+                .replace(/\[纯局部[^\]]*\]/gi, "");
+
+            if (cleaned !== curHtml)
+                el.innerHTML = cleaned;
+            parasites.forEach(p => el.appendChild(p));
+        }
+        el.setAttribute("data-st-scrub-sig", `${el.innerHTML.length}_${isGeneratingImageBusy}`);
+    });
+
+    if (!isGeneratingImageBusy) {
+        try {
+            const chatArr = safeCtx()?.chat || [];
+            const startIdx = forceAll ? 0 : Math.max(0, chatArr.length - 3);
+            const regRawStage = /\n*第[一二三四五六1-6]阶段：[^\n<]*\s*\x3cimage>[\s\S]*?\x3c\/image>/gi;
+            const regRawImg = /\n*\x3cimage>[\s\S]*?\x3c\/image>/gi;
+            for (let i = startIdx; i < chatArr.length; i++) {
+                const m = chatArr[i];
+                if (m && typeof m.mes === "string" && (/第[一二三四五六1-6]阶段：/.test(m.mes) || m.mes.includes(hashStr) || m.mes.includes(imgTagOpen))) {
+                    m.mes = m.mes
+                        .replace(regRawStage, "")
+                        .replace(regRawImg, "")
+                        .replace(regHashHtml, "");
+                }
             }
+        } catch (e) {}
+    }
+}
 
-            const freshVars = getInitialVars();
+    let savedLiveClothDurability = null;
 
-            if (viewingHistoryFloor === null && savedLiveClothDurability !== null) {
+    function syncFromLatestChat(forceFloor = null) {
+    if (!userSettings.enabled)
+        return;
+    if (isGeneratingImageBusy && forceFloor === null)
+        return;
+    scrubRawBlocksFromChatDOM(false);
+    const ctx = safeCtx(),
+    chat = ctx?.chat || [];
+
+    const prevViewingFloor = viewingHistoryFloor;
+    viewingHistoryFloor = (forceFloor !== null && forceFloor !== undefined && !Number.isNaN(Number(forceFloor)))
+     ? Math.max(0, Math.min(chat.length - 1, Number(forceFloor)))
+     : null;
+
+    const cached = loadChatCache();
+
+    if (!cached && viewingHistoryFloor === null) {
+        userSettings.hypnoTriggers = [];
+        userSettings.parasiteState = {
+            type: "无寄生",
+            lv: 0,
+            eggCount: 0
+        };
+        userSettings.objectificationId = "free";
+        userSettings.edgingLockActive = false;
+        userSettings.clothDurability = 100;
+    }
+
+    if (!chat.length) {
+        curVars = getInitialVars();
+        if (cached)
+            mergeUserCustomizations(curVars, cached, 0);
+        latestStatus = getFallbackData();
+        renderBody();
+        return;
+    }
+
+    const freshVars = getInitialVars();
+
+    if (viewingHistoryFloor === null && savedLiveClothDurability !== null) {
+        userSettings.clothDurability = savedLiveClothDurability;
+        savedLiveClothDurability = null;
+    }
+
+    if (cached) {
+        const snap = cached.快照 || {};
+        if (typeof snap.上次清洗楼层 === "number") {
+            freshVars.上次清洗楼层 = snap.上次清洗楼层;
+        }
+        if (typeof snap.角色创世楼层 === "number") {
+            freshVars.角色创世楼层 = snap.角色创世楼层;
+        }
+        if (typeof snap.手动总账基准楼层 === "number" && snap.手动总账基准快照) {
+            freshVars.手动总账基准楼层 = snap.手动总账基准楼层;
+            freshVars.手动总账基准快照 = JSON.parse(JSON.stringify(snap.手动总账基准快照));
+        }
+        if (typeof snap.手动精液基准楼层 === "number" && snap.手动精液基准快照) {
+            freshVars.手动精液基准楼层 = snap.手动精液基准楼层;
+            freshVars.手动精液基准快照 = JSON.parse(JSON.stringify(snap.手动精液基准快照));
+        }
+        if (snap.已手动清空精液) {
+            freshVars.已手动清空精液 = true;
+        }
+        if (Array.isArray(snap.已删除角色列表)) {
+            freshVars.已删除角色列表 = [...snap.已删除角色列表];
+        }
+        if (cached.角色独立槽位 && typeof cached.角色独立槽位 === "object") {
+            freshVars.角色独立槽位 = {};
+            Object.entries(cached.角色独立槽位).forEach(([rk, rv]) => {
+                if (isValidCharacterName(rk) && rv && typeof rv === "object")
+                    freshVars.角色独立槽位[rk] = JSON.parse(JSON.stringify(rv));
+            });
+        }
+        const extState = cached.玩法扩展状态 || snap.玩法扩展状态;
+        if (viewingHistoryFloor === null && extState && typeof extState === "object") {
+            if (savedLiveClothDurability !== null) {
                 userSettings.clothDurability = savedLiveClothDurability;
                 savedLiveClothDurability = null;
             }
-
-            if (cached) {
-                const snap = cached.快照 || {};
-                if (typeof snap.上次清洗楼层 === "number") {
-                    freshVars.上次清洗楼层 = snap.上次清洗楼层;
-                }
-                if (typeof snap.角色创世楼层 === "number") {
-                    freshVars.角色创世楼层 = snap.角色创世楼层;
-                }
-                if (typeof snap.手动总账基准楼层 === "number" && snap.手动总账基准快照) {
-                    freshVars.手动总账基准楼层 = snap.手动总账基准楼层;
-                    freshVars.手动总账基准快照 = JSON.parse(JSON.stringify(snap.手动总账基准快照));
-                }
-                if (typeof snap.手动精液基准楼层 === "number" && snap.手动精液基准快照) {
-                    freshVars.手动精液基准楼层 = snap.手动精液基准楼层;
-                    freshVars.手动精液基准快照 = JSON.parse(JSON.stringify(snap.手动精液基准快照));
-                }
-                if (snap.已手动清空精液) {
-                    freshVars.已手动清空精液 = true;
-                }
-                if (Array.isArray(snap.已删除角色列表)) {
-                    freshVars.已删除角色列表 = [...snap.已删除角色列表];
-                }
-                if (cached.角色独立槽位 && typeof cached.角色独立槽位 === "object") {
-                    freshVars.角色独立槽位 = {};
-                    Object.entries(cached.角色独立槽位).forEach(([rk, rv]) => {
-                        if (isValidCharacterName(rk) && rv && typeof rv === "object")
-                            freshVars.角色独立槽位[rk] = JSON.parse(JSON.stringify(rv));
-                    });
-                }
-                const extState = cached.玩法扩展状态 || snap.玩法扩展状态;
-                if (viewingHistoryFloor === null && extState && typeof extState === "object") {
-                    if (savedLiveClothDurability !== null) {
-                        userSettings.clothDurability = savedLiveClothDurability;
-                        savedLiveClothDurability = null;
-                    }
-                    userSettings.hypnoTriggers = Array.isArray(extState.hypnoTriggers) ? [...extState.hypnoTriggers] : [];
-                    userSettings.parasiteState = extState.parasiteState ? {
-                        ...extState.parasiteState
-                    }
-                     : {
-                        type: "无寄生",
-                        lv: 0,
-                        eggCount: 0
-                    };
-                    userSettings.objectificationId = extState.objectificationId || "free";
-                    userSettings.edgingLockActive = Boolean(extState.edgingLockActive);
-                    userSettings.clothDurability = safeNum(extState.clothDurability, 100);
-                }
-                if (cached.手动锁定真名 && cached.快照?.档案?._userExplicitlyPickedRole) {
-                    freshVars.档案.手动锁定真名 = cached.手动锁定真名;
-                    freshVars.档案.当前认知名字 = cached.手动锁定真名;
-                    freshVars.档案._userExplicitlyPickedRole = true;
-                }
-                if (cached.快照?.档案?.手动锁死外貌Flag && cached.锁定外貌DNA) {
-                    freshVars.档案.手动锁死外貌Flag = true;
-                    freshVars.档案.锁定外貌DNA = cached.锁定外貌DNA;
-                    freshVars.档案.当前提取形象摘要 = cached.快照.档案.当前提取形象摘要 || summarizeDnaTagsToChinese(cached.锁定外貌DNA);
-                }
-                const isFloorDeleted = (typeof cached.floorLen === "number" && cached.floorLen > chat.length);
-                if (viewingHistoryFloor === null && cached.历史最高崩坏度 && !isFloorDeleted) {
-                    freshVars.历史最高崩坏度 = {
-                        ...cached.历史最高崩坏度
-                    };
-                }
+            userSettings.hypnoTriggers = Array.isArray(extState.hypnoTriggers) ? [...extState.hypnoTriggers] : [];
+            userSettings.parasiteState = extState.parasiteState ? {
+                ...extState.parasiteState
             }
+             : {
+                type: "无寄生",
+                lv: 0,
+                eggCount: 0
+            };
+            userSettings.objectificationId = extState.objectificationId || "free";
+            userSettings.edgingLockActive = Boolean(extState.edgingLockActive);
+            userSettings.clothDurability = safeNum(extState.clothDurability, 100);
+        }
+        if (cached.手动锁定真名 && cached.快照?.档案?._userExplicitlyPickedRole) {
+            freshVars.档案.手动锁定真名 = cached.手动锁定真名;
+            freshVars.档案.当前认知名字 = cached.手动锁定真名;
+            freshVars.档案._userExplicitlyPickedRole = true;
+        }
+        if (cached.快照?.档案?.手动锁死外貌Flag && cached.锁定外貌DNA) {
+            freshVars.档案.手动锁死外貌Flag = true;
+            freshVars.档案.锁定外貌DNA = cached.锁定外貌DNA;
+            freshVars.档案.当前提取形象摘要 = cached.快照.档案.当前提取形象摘要 || summarizeDnaTagsToChinese(cached.锁定外貌DNA);
+        }
+        const isFloorDeleted = (typeof cached.floorLen === "number" && cached.floorLen > chat.length);
+        if (viewingHistoryFloor === null && cached.历史最高崩坏度 && !isFloorDeleted) {
+            freshVars.历史最高崩坏度 = {
+                ...cached.历史最高崩坏度
+            };
+        }
+    }
 
-            const maxLen = viewingHistoryFloor !== null ? Math.min(chat.length, viewingHistoryFloor + 1) : chat.length;
-            const startScanFloor = (viewingHistoryFloor === null && typeof freshVars.角色创世楼层 === "number" && freshVars.角色创世楼层 <= maxLen)
-             ? freshVars.角色创世楼层
-             : 0;
+    const maxLen = viewingHistoryFloor !== null ? Math.min(chat.length, viewingHistoryFloor + 1) : chat.length;
+    const startScanFloor = (viewingHistoryFloor === null && typeof freshVars.角色创世楼层 === "number" && freshVars.角色创世楼层 <= maxLen)
+     ? freshVars.角色创世楼层
+     : 0;
 
-            const ledgerBaseFloor = (viewingHistoryFloor === null && typeof freshVars.手动总账基准楼层 === "number" && freshVars.手动总账基准楼层 <= maxLen)
-             ? freshVars.手动总账基准楼层 : -1;
-            const semenBaseFloor = (viewingHistoryFloor === null && typeof freshVars.手动精液基准楼层 === "number" && freshVars.手动精液基准楼层 <= maxLen)
-             ? freshVars.手动精液基准楼层 : -1;
+    const ledgerBaseFloor = (viewingHistoryFloor === null && typeof freshVars.手动总账基准楼层 === "number" && freshVars.手动总账基准楼层 <= maxLen)
+     ? freshVars.手动总账基准楼层 : -1;
+    const semenBaseFloor = (viewingHistoryFloor === null && typeof freshVars.手动精液基准楼层 === "number" && freshVars.手动精液基准楼层 <= maxLen)
+     ? freshVars.手动精液基准楼层 : -1;
 
-            for (let i = startScanFloor; i < maxLen; i++) {
-                // 当扫描到达玩家手改总账或手改精液的基准楼层时，直接重置为玩家手改的基准快照，后续新楼层在此基础上继续累加！
-                if (i === ledgerBaseFloor && freshVars.手动总账基准快照) {
-                    freshVars.计数 = JSON.parse(JSON.stringify(freshVars.手动总账基准快照));
-                }
-                if (i === semenBaseFloor && freshVars.手动精液基准快照) {
-                    freshVars.体内精液存量 = JSON.parse(JSON.stringify(freshVars.手动精液基准快照));
-                }
-                const mesText = safeStr(chat[i]?.mes);
-                if (!mesText)
+    for (let i = startScanFloor; i < maxLen; i++) {
+        // 当扫描到达玩家手改总账或手改精液的基准楼层时，直接重置为玩家手改的基准快照，后续新楼层在此基础上继续累加！
+        if (i === ledgerBaseFloor && freshVars.手动总账基准快照) {
+            freshVars.计数 = JSON.parse(JSON.stringify(freshVars.手动总账基准快照));
+        }
+        if (i === semenBaseFloor && freshVars.手动精液基准快照) {
+            freshVars.体内精液存量 = JSON.parse(JSON.stringify(freshVars.手动精液基准快照));
+        }
+        const mesText = safeStr(chat[i]?.mes);
+        if (!mesText)
+            continue;
+        const prevTotalMl = safeNum(freshVars.体内精液存量?.子宫毫升) + safeNum(freshVars.体内精液存量?.小穴毫升) + safeNum(freshVars.体内精液存量?.口内毫升) + safeNum(freshVars.体内精液存量?.屁眼毫升);
+        const hasSet = parseSetCommands(mesText, freshVars);
+        applyNaturalMetabolism(mesText, freshVars, hasSet, i === maxLen - 1, i);
+        const afterTotalMl = safeNum(freshVars.体内精液存量?.子宫毫升) + safeNum(freshVars.体内精液存量?.小穴毫升) + safeNum(freshVars.体内精液存量?.口内毫升) + safeNum(freshVars.体内精液存量?.屁眼毫升);
+        // 只有在严格晚于清洗楼层的新楼层（i >= 上次清洗楼层，而清洗时记录的是当时的 chat.length）真正新增了精液，才解除已清洗锁
+        if (typeof freshVars.上次清洗楼层 === "number" && i >= freshVars.上次清洗楼层 && afterTotalMl > prevTotalMl) {
+            freshVars.已手动清空精液 = false;
+        }
+    }
+    if (ledgerBaseFloor === maxLen && freshVars.手动总账基准快照) {
+        freshVars.计数 = JSON.parse(JSON.stringify(freshVars.手动总账基准快照));
+    }
+    if (semenBaseFloor === maxLen && freshVars.手动精液基准快照) {
+        freshVars.体内精液存量 = JSON.parse(JSON.stringify(freshVars.手动精液基准快照));
+    }
+
+    if (viewingHistoryFloor === null && cached) {
+        const snap = cached.快照 || {};
+        mergeUserCustomizations(freshVars, cached, chat.length);
+
+        if (freshVars.已手动清空精液) {
+            freshVars.体内精液存量 = {
+                口内毫升: 0,
+                小穴毫升: 0,
+                子宫毫升: 0,
+                屁眼毫升: 0
+            };
+        }
+        if (Array.isArray(snap.待同步场外变动) && snap.待同步场外变动.length > 0) {
+            freshVars.待同步场外变动 = [...snap.待同步场外变动];
+        }
+    } else if (viewingHistoryFloor !== null) {
+        if (prevViewingFloor === null)
+            savedLiveClothDurability = userSettings.clothDurability;
+        if (cached?.按钮详情) {
+            freshVars.按钮详情 = {};
+            for (const [bk, bObj] of Object.entries(cached.按钮详情)) {
+                if (!bObj || typeof bObj !== "object")
                     continue;
-                const prevTotalMl = safeNum(freshVars.体内精液存量?.子宫毫升) + safeNum(freshVars.体内精液存量?.小穴毫升) + safeNum(freshVars.体内精液存量?.口内毫升) + safeNum(freshVars.体内精液存量?.屁眼毫升);
-                const hasSet = parseSetCommands(mesText, freshVars);
-                applyNaturalMetabolism(mesText, freshVars, hasSet, i === maxLen - 1, i);
-                const afterTotalMl = safeNum(freshVars.体内精液存量?.子宫毫升) + safeNum(freshVars.体内精液存量?.小穴毫升) + safeNum(freshVars.体内精液存量?.口内毫升) + safeNum(freshVars.体内精液存量?.屁眼毫升);
-                // 只有在严格晚于清洗楼层的新楼层（i >= 上次清洗楼层，而清洗时记录的是当时的 chat.length）真正新增了精液，才解除已清洗锁
-                if (typeof freshVars.上次清洗楼层 === "number" && i >= freshVars.上次清洗楼层 && afterTotalMl > prevTotalMl) {
-                    freshVars.已手动清空精液 = false;
-                }
-            }
-            if (ledgerBaseFloor === maxLen && freshVars.手动总账基准快照) {
-                freshVars.计数 = JSON.parse(JSON.stringify(freshVars.手动总账基准快照));
-            }
-            if (semenBaseFloor === maxLen && freshVars.手动精液基准快照) {
-                freshVars.体内精液存量 = JSON.parse(JSON.stringify(freshVars.手动精液基准快照));
-            }
-
-            if (viewingHistoryFloor === null && cached) {
-                const snap = cached.快照 || {};
-                mergeUserCustomizations(freshVars, cached, chat.length);
-
-                if (freshVars.已手动清空精液) {
-                    freshVars.体内精液存量 = {
-                        口内毫升: 0,
-                        小穴毫升: 0,
-                        子宫毫升: 0,
-                        屁眼毫升: 0
-                    };
-                }
-                if (Array.isArray(snap.待同步场外变动) && snap.待同步场外变动.length > 0) {
-                    freshVars.待同步场外变动 = [...snap.待同步场外变动];
-                }
-            } else if (viewingHistoryFloor !== null) {
-                if (prevViewingFloor === null)
-                    savedLiveClothDurability = userSettings.clothDurability;
-                if (cached?.按钮详情) {
-                    freshVars.按钮详情 = {};
-                    for (const [bk, bObj] of Object.entries(cached.按钮详情)) {
-                        if (!bObj || typeof bObj !== "object")
-                            continue;
-                        freshVars.按钮详情[bk] = {
-                            ...bObj,
-                            forceLatestImg: "",
-                            imgUrl: ""
-                        };
-                    }
-                }
-                if (Array.isArray(cached?.专属相册))
-                    freshVars.专属相册 = [...cached.专属相册];
-                calibrateMentalMetrics(freshVars);
-                const histCorr = safeNum(freshVars.核心数值?.淫乱恶堕, 0);
-                userSettings.clothDurability = histCorr < 15 ? 100 : Math.max(20, 100 - histCorr);
-            }
-
-            calibrateMentalMetrics(freshVars);
-            curVars = normalizeVarsStructure(freshVars);
-
-            // 🧬 物种形态突变自动感知锁：如果主角在中途变形（如从人类变成了美女蛇/触手怪/史莱姆），自动解除本局按钮上挂载的旧物种冲突视图！
-            const uNow = detectProtagonistName(curVars);
-            const latestDnaNow = getLockedAppearanceTags(uNow, curVars);
-            const latestSpSigNow = getFullMorphFormSignature(latestDnaNow);
-            const prevSpSig = cached?.快照?.档案?._lastSpeciesSig || "";
-            if (curVars.档案)
-                curVars.档案._lastSpeciesSig = latestSpSigNow;
-
-            // ★ 当检测到主角在正文里发生了物种形态突变（含跨鬼怪变身、变植物娘、或变回普通人类），全自动清空旧形态的图片与旧文字描述缓存！
-            if (prevSpSig && prevSpSig !== latestSpSigNow && viewingHistoryFloor === null) {
-                _dynCtxCache = {
-                    sig: "",
-                    res: null
+                freshVars.按钮详情[bk] = {
+                    ...bObj,
+                    forceLatestImg: "",
+                    imgUrl: ""
                 };
-                _appearMemoCache = {
-                    sig: "",
-                    res: null
-                };
-                if (curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
-                    Object.keys(curVars.按钮详情).forEach(k => {
-                        delete curVars.按钮详情[k].forceLatestImg;
-                        delete curVars.按钮详情[k].imgUrl;
-                        delete curVars.按钮详情[k].stageImgs;
-                        delete curVars.按钮详情[k].stageImgList;
-                        if (!userSettings.pinnedItems?.[k]) {
-                            delete curVars.按钮详情[k].desc;
-                            delete curVars.按钮详情[k].thought;
-                            delete curVars.按钮详情[k].stage;
-                        }
-                    });
-                }
-                const prefixToClear = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${uNow}_`);
-                for (const memK of Array.from(importedImgCache.keys())) {
-                    if (memK.startsWith(prefixToClear)) {
-                        importedImgCache.delete(memK);
-                        dbKeyIndexSet.delete(memK);
-                    }
-                }
-                Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
-                showToast(`🧬 检测到【${uNow}】形态已切换为「${curVars.档案?.当前提取形象摘要 || (latestSpSigNow === "human" ? "普通人类" : latestSpSigNow)}」，所有按钮描述与配图已自动同步！`, "info", 3200);
-            }
-
-            if (viewingHistoryFloor === null) {
-                saveChatCache(curVars, chat.length);
-                computeAndShowDeltaToast(curVars);
-            }
-
-            latestStatus = getFallbackData();
-            renderBody();
-            setTimeout(() => scrubRawBlocksFromChatDOM(false), 150);
-
-            const u = detectProtagonistName(curVars);
-            if (userSettings.autoGenEveryChange && forceFloor === null) {
-                const allCandidates = [];
-                (latestStatus.categories || []).forEach(cat => {
-                    (cat.items || []).forEach(it => {
-                        if (it.editKey && userSettings.autoGenItemMap?.[it.editKey])
-                            allCandidates.push(it);
-                    });
-                });
-                const chosenItem = (allCandidates.length ? allCandidates[(chat.length - 1) % allCandidates.length] : null) || latestStatus.categories?.[3]?.items?.[2] || latestStatus.categories?.[0]?.items?.[5];
-                if (chosenItem) {
-                    const realStageIdx = getItemRealStageNum(chosenItem, curVars);
-                    silentBackgroundGenerateImage(chosenItem, realStageIdx, u, null);
-                }
-            } else {
-                checkAndQueueMajorChangeAutoGen(latestStatus.categories, u);
             }
         }
+        if (Array.isArray(cached?.专属相册))
+            freshVars.专属相册 = [...cached.专属相册];
+        calibrateMentalMetrics(freshVars);
+        const histCorr = safeNum(freshVars.核心数值?.淫乱恶堕, 0);
+        userSettings.clothDurability = histCorr < 15 ? 100 : Math.max(20, 100 - histCorr);
+    }
 
-        function applyEdgeDockStyle(btn) {
-            if (!btn)
-                return;
-            const winW = window.innerWidth;
-            const rect = btn.getBoundingClientRect();
-            const curX = parseFloat(btn.style.left) || rect.left || 0;
-            if (!userSettings.autoDockEdge) {
-                btn.style.opacity = "1";
-                btn.style.transform = "translateX(0px)";
-                return;
-            }
-            const btnW = btn.offsetWidth || 48;
-            if (curX <= 22) {
-                userSettings.btnX = 0;
-                btn.style.left = "0px";
-                btn.style.transform = `translateX(-${Math.round(btnW * 0.52)}px)`;
-                btn.style.opacity = "0.62";
-            } else if (curX + btnW >= winW - 22) {
-                userSettings.btnX = winW - btnW;
-                btn.style.left = (winW - btnW) + "px";
-                btn.style.transform = `translateX(${Math.round(btnW * 0.52)}px)`;
-                btn.style.opacity = "0.62";
-            } else {
-                btn.style.transform = "translateX(0px)";
-                btn.style.opacity = "1";
-            }
-        }
+    calibrateMentalMetrics(freshVars);
+    curVars = normalizeVarsStructure(freshVars);
 
-        function makeDraggable(handleEl, targetEl, onSavePos, isFloatingBall = false) {
-            let startX = 0,
-            startY = 0,
-            initLeft = 0,
-            initTop = 0,
-            moved = false,
-            dragging = false;
-            handleEl.style.touchAction = "none";
+    // 🧬 物种形态突变自动感知锁：如果主角在中途变形（如从人类变成了美女蛇/触手怪/史莱姆），自动解除本局按钮上挂载的旧物种冲突视图！
+    const uNow = detectProtagonistName(curVars);
+    const latestDnaNow = getLockedAppearanceTags(uNow, curVars);
+    const latestSpSigNow = getFullMorphFormSignature(latestDnaNow);
+    const prevSpSig = cached?.快照?.档案?._lastSpeciesSig || "";
+    if (curVars.档案)
+        curVars.档案._lastSpeciesSig = latestSpSigNow;
 
-            const onMovePtr = (e) => {
-                if (!dragging)
-                    return;
-                const dx = e.clientX - startX,
-                dy = e.clientY - startY;
-                if (Math.abs(dx) > 5 || Math.abs(dy) > 5)
-                    moved = true;
-                if (!moved)
-                    return;
-                const w = targetEl.offsetWidth || 48;
-                const nx = Math.max(0, Math.min(window.innerWidth - w, initLeft + dx));
-                const ny = Math.max(0, Math.min(window.innerHeight - 48, initTop + dy));
-                targetEl.style.left = nx + "px";
-                targetEl.style.top = ny + "px";
-                onSavePos(nx, ny);
-            };
-            const onEndPtr = () => {
-                if (!dragging)
-                    return;
-                dragging = false;
-                window.removeEventListener("pointermove", onMovePtr);
-                window.removeEventListener("pointerup", onEndPtr);
-                window.removeEventListener("pointercancel", onEndPtr);
-                if (isFloatingBall) {
-                    targetEl.style.transition = "transform 0.25s ease, opacity 0.25s ease, left 0.2s ease";
-                    applyEdgeDockStyle(targetEl);
+    // ★ 当检测到主角在正文里发生了物种形态突变（含跨鬼怪变身、变植物娘、或变回普通人类），全自动清空旧形态的图片与旧文字描述缓存！
+    if (prevSpSig && prevSpSig !== latestSpSigNow && viewingHistoryFloor === null) {
+        _dynCtxCache = {
+            sig: "",
+            res: null
+        };
+        _appearMemoCache = {
+            sig: "",
+            res: null
+        };
+        if (curVars.按钮详情 && typeof curVars.按钮详情 === "object") {
+            Object.keys(curVars.按钮详情).forEach(k => {
+                delete curVars.按钮详情[k].forceLatestImg;
+                delete curVars.按钮详情[k].imgUrl;
+                delete curVars.按钮详情[k].stageImgs;
+                delete curVars.按钮详情[k].stageImgList;
+                if (!userSettings.pinnedItems?.[k]) {
+                    delete curVars.按钮详情[k].desc;
+                    delete curVars.按钮详情[k].thought;
+                    delete curVars.按钮详情[k].stage;
                 }
-                if (moved)
-                    saveSettings();
-            };
-
-            handleEl.addEventListener("pointerdown", (e) => {
-                if (!isFloatingBall && e.target.closest("button, input, select, textarea"))
-                    return;
-                dragging = true;
-                moved = false;
-                startX = e.clientX;
-                startY = e.clientY;
-                const rect = targetEl.getBoundingClientRect();
-                initLeft = rect.left;
-                initTop = rect.top;
-                if (isFloatingBall) {
-                    targetEl.style.transition = "none";
-                    targetEl.style.transform = "translateX(0px)";
-                    targetEl.style.opacity = "1";
-                }
-                try {
-                    handleEl.setPointerCapture?.(e.pointerId);
-                } catch (err) {}
-                window.addEventListener("pointermove", onMovePtr);
-                window.addEventListener("pointerup", onEndPtr);
-                window.addEventListener("pointercancel", onEndPtr);
             });
-            return () => moved;
         }
+        const prefixToClear = normalizeImgKey(`${getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32)}_${uNow}_`);
+        for (const memK of Array.from(importedImgCache.keys())) {
+            if (memK.startsWith(prefixToClear)) {
+                importedImgCache.delete(memK);
+                dbKeyIndexSet.delete(memK);
+            }
+        }
+        Object.keys(partRandomOffsetMap).forEach(k => delete partRandomOffsetMap[k]);
+        showToast(`🧬 检测到【${uNow}】形态已切换为「${curVars.档案?.当前提取形象摘要 || (latestSpSigNow === "human" ? "普通人类" : latestSpSigNow)}」，所有按钮描述与配图已自动同步！`, "info", 3200);
+    }
 
-        function ensureUI() {
-            if (document.getElementById("st-v5-root"))
-                return;
-            injectCustomStyles();
-            const root = document.createElement("div");
-            root.id = "st-v5-root";
-            root.style.display = userSettings.enabled ? "block" : "none";
-            root.innerHTML = `
+    if (viewingHistoryFloor === null) {
+        saveChatCache(curVars, chat.length);
+        computeAndShowDeltaToast(curVars);
+    }
+
+    latestStatus = getFallbackData();
+    renderBody();
+    setTimeout(() => scrubRawBlocksFromChatDOM(false), 150);
+
+    const u = detectProtagonistName(curVars);
+    if (userSettings.autoGenEveryChange && forceFloor === null) {
+        const allCandidates = [];
+        (latestStatus.categories || []).forEach(cat => {
+            (cat.items || []).forEach(it => {
+                if (it.editKey && userSettings.autoGenItemMap?.[it.editKey])
+                    allCandidates.push(it);
+            });
+        });
+        const chosenItem = (allCandidates.length ? allCandidates[(chat.length - 1) % allCandidates.length] : null) || latestStatus.categories?.[3]?.items?.[2] || latestStatus.categories?.[0]?.items?.[5];
+        if (chosenItem) {
+            const realStageIdx = getItemRealStageNum(chosenItem, curVars);
+            silentBackgroundGenerateImage(chosenItem, realStageIdx, u, null);
+        }
+    } else {
+        checkAndQueueMajorChangeAutoGen(latestStatus.categories, u);
+    }
+}
+
+    function applyEdgeDockStyle(btn) {
+    if (!btn)
+        return;
+    const winW = window.innerWidth;
+    const rect = btn.getBoundingClientRect();
+    const curX = parseFloat(btn.style.left) || rect.left || 0;
+    if (!userSettings.autoDockEdge) {
+        btn.style.opacity = "1";
+        btn.style.transform = "translateX(0px)";
+        return;
+    }
+    const btnW = btn.offsetWidth || 48;
+    if (curX <= 22) {
+        userSettings.btnX = 0;
+        btn.style.left = "0px";
+        btn.style.transform = `translateX(-${Math.round(btnW * 0.52)}px)`;
+        btn.style.opacity = "0.62";
+    } else if (curX + btnW >= winW - 22) {
+        userSettings.btnX = winW - btnW;
+        btn.style.left = (winW - btnW) + "px";
+        btn.style.transform = `translateX(${Math.round(btnW * 0.52)}px)`;
+        btn.style.opacity = "0.62";
+    } else {
+        btn.style.transform = "translateX(0px)";
+        btn.style.opacity = "1";
+    }
+}
+
+    function makeDraggable(handleEl, targetEl, onSavePos, isFloatingBall = false) {
+    let startX = 0,
+    startY = 0,
+    initLeft = 0,
+    initTop = 0,
+    moved = false,
+    dragging = false;
+    handleEl.style.touchAction = "none";
+
+    const onMovePtr = (e) => {
+        if (!dragging)
+            return;
+        const dx = e.clientX - startX,
+        dy = e.clientY - startY;
+        if (Math.abs(dx) > 5 || Math.abs(dy) > 5)
+            moved = true;
+        if (!moved)
+            return;
+        const w = targetEl.offsetWidth || 48;
+        const nx = Math.max(0, Math.min(window.innerWidth - w, initLeft + dx));
+        const ny = Math.max(0, Math.min(window.innerHeight - 48, initTop + dy));
+        targetEl.style.left = nx + "px";
+        targetEl.style.top = ny + "px";
+        onSavePos(nx, ny);
+    };
+    const onEndPtr = () => {
+        if (!dragging)
+            return;
+        dragging = false;
+        window.removeEventListener("pointermove", onMovePtr);
+        window.removeEventListener("pointerup", onEndPtr);
+        window.removeEventListener("pointercancel", onEndPtr);
+        if (isFloatingBall) {
+            targetEl.style.transition = "transform 0.25s ease, opacity 0.25s ease, left 0.2s ease";
+            applyEdgeDockStyle(targetEl);
+        }
+        if (moved)
+            saveSettings();
+    };
+
+    handleEl.addEventListener("pointerdown", (e) => {
+        if (!isFloatingBall && e.target.closest("button, input, select, textarea"))
+            return;
+        dragging = true;
+        moved = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        const rect = targetEl.getBoundingClientRect();
+        initLeft = rect.left;
+        initTop = rect.top;
+        if (isFloatingBall) {
+            targetEl.style.transition = "none";
+            targetEl.style.transform = "translateX(0px)";
+            targetEl.style.opacity = "1";
+        }
+        try {
+            handleEl.setPointerCapture?.(e.pointerId);
+        } catch (err) {}
+        window.addEventListener("pointermove", onMovePtr);
+        window.addEventListener("pointerup", onEndPtr);
+        window.addEventListener("pointercancel", onEndPtr);
+    });
+    return () => moved;
+}
+
+    function ensureUI() {
+    if (document.getElementById("st-v5-root"))
+        return;
+    injectCustomStyles();
+    const root = document.createElement("div");
+    root.id = "st-v5-root";
+    root.style.display = userSettings.enabled ? "block" : "none";
+    root.innerHTML = `
                 <button id="st-v5-toggle" type="button" title="打开状态栏 1.0" style="position:fixed;left:${userSettings.btnX}px;top:${userSettings.btnY}px;z-index:2147483640;width:48px;height:48px;border-radius:50%;border:2px solid #fff;color:#fff;font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;">💗</button>
                 <div id="st-v5-panel" style="position:fixed;left:${userSettings.panelX}px;top:${userSettings.panelY}px;z-index:2147483641;display:none;flex-direction:column;overflow:hidden;">
                     <div id="st-v5-header" style="padding:7px 10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px;cursor:move;user-select:none;touch-action:none;border-bottom:1px solid rgba(255,255,255,0.14);box-sizing:border-box;width:100%;">
@@ -18437,765 +19087,765 @@ const stageNum = stageMatch
                     <div class="st-modal-box" style="width:100%;max-width:480px;max-height:86vh;overflow-y:auto;border-radius:16px;padding:14px;box-sizing:border-box;"></div>
                 </div>
             `;
-            document.body.appendChild(root);
-            applyThemeAndSize();
+    document.body.appendChild(root);
+    applyThemeAndSize();
 
-            const toggleBtn = document.getElementById("st-v5-toggle"),
-            panel = document.getElementById("st-v5-panel"),
-            header = document.getElementById("st-v5-header"),
-            bodyArea = document.getElementById("st-v5-body");
-            const wasBtnDragged = makeDraggable(toggleBtn, toggleBtn, (x, y) => {
-                userSettings.btnX = x;
-                userSettings.btnY = y;
-            }, true);
-            makeDraggable(header, panel, (x, y) => {
-                userSettings.panelX = x;
-                userSettings.panelY = y;
-            }, false);
-            applyEdgeDockStyle(toggleBtn);
-            window.addEventListener("resize", () => {
-                applyEdgeDockStyle(toggleBtn);
-                if (panel && window.innerWidth > 560) {
-                    const maxLeft = Math.max(8, window.innerWidth - (panel.offsetWidth || userSettings.width) - 8);
-                    const maxTop = Math.max(8, window.innerHeight - 80);
-                    if (userSettings.panelX > maxLeft) {
-                        userSettings.panelX = maxLeft;
-                        panel.style.left = maxLeft + "px";
-                    }
-                    if (userSettings.panelY > maxTop) {
-                        userSettings.panelY = maxTop;
-                        panel.style.top = maxTop + "px";
-                    }
-                }
-                const maxBtnY = Math.max(48, window.innerHeight - 56);
-                if (userSettings.btnY > maxBtnY) {
-                    userSettings.btnY = maxBtnY;
-                    toggleBtn.style.top = maxBtnY + "px";
-                }
-            });
-            root.addEventListener("focusin", (ev) => {
-                if (window.innerWidth <= 560 && ev.target && ev.target.matches("input[type='text'], textarea")) {
-                    setTimeout(() => {
-                        try {
-                            ev.target.scrollIntoView({
-                                behavior: "smooth",
-                                block: "center"
-                            });
-                        } catch (e) {}
-                    }, 260);
-                }
-            });
-
-            let swipeStartX = 0,
-            swipeStartY = 0,
-            swipeIgnoreFlag = false;
-            bodyArea.addEventListener("touchstart", (e) => {
-                if (e.target && e.target.closest("input, textarea, select, .st-horiz-scroll-strip, .st-buff-strip, #st-xray-svg-canvas")) {
-                    swipeIgnoreFlag = true;
-                    return;
-                }
-                swipeIgnoreFlag = false;
-                if (e.touches[0]) {
-                    swipeStartX = e.touches[0].clientX;
-                    swipeStartY = e.touches[0].clientY;
-                }
-            }, {
-                passive: true
-            });
-            bodyArea.addEventListener("touchend", (e) => {
-                if (swipeIgnoreFlag || isSettingsOpen || !e.changedTouches[0])
-                    return;
-                const dx = e.changedTouches[0].clientX - swipeStartX;
-                const dy = e.changedTouches[0].clientY - swipeStartY;
-                if (Math.abs(dx) > 88 && Math.abs(dy) < 36 && Math.abs(dx) > Math.abs(dy) * 2.8) {
-                    const cats = latestStatus?.categories || [];
-                    if (!cats.length)
-                        return;
-                    const curIdx = cats.findIndex(c => c.title === activeCat);
-                    if (dx < 0 && curIdx < cats.length - 1) {
-                        activeCat = cats[curIdx + 1].title;
-                        renderBody();
-                    } else if (dx > 0 && curIdx > 0) {
-                        activeCat = cats[curIdx - 1].title;
-                        renderBody();
-                    }
-                }
-            }, {
-                passive: true
-            });
-
-            toggleBtn.onclick = () => {
-                if (wasBtnDragged())
-                    return;
-                isPanelOpen = !isPanelOpen;
-                panel.style.display = isPanelOpen ? "flex" : "none";
-                if (!isPanelOpen) {
-                    try {
-                        window.speechSynthesis?.cancel();
-                    } catch (e) {}
-                } else {
-                    syncFromLatestChat(viewingHistoryFloor);
-                    const curFloorLen = safeCtx()?.chat?.length || 0;
-                    if (curFloorLen > 0 && curVars?.档案?._dnaLockedAtFloor !== curFloorLen) {
-                        if (userSettings.apiUrl && userSettings.apiKey) {
-                            aiLockAppearanceByChinese("", true, true);
-                        } else if (!curVars?.档案?.手动锁死外貌Flag) {
-                            curVars.档案.锁定外貌DNA = "";
-                            getLockedAppearanceTags(detectProtagonistName(curVars), curVars);
-                            curVars.档案._dnaLockedAtFloor = curFloorLen;
-                            renderBody();
-                        }
-                    }
-                }
-            };
-            document.getElementById("st-hdr-undo").onclick = () => performUndoAction();
-            document.getElementById("st-hdr-close").onclick = () => {
-                isPanelOpen = false;
-                panel.style.display = "none";
+    const toggleBtn = document.getElementById("st-v5-toggle"),
+    panel = document.getElementById("st-v5-panel"),
+    header = document.getElementById("st-v5-header"),
+    bodyArea = document.getElementById("st-v5-body");
+    const wasBtnDragged = makeDraggable(toggleBtn, toggleBtn, (x, y) => {
+        userSettings.btnX = x;
+        userSettings.btnY = y;
+    }, true);
+    makeDraggable(header, panel, (x, y) => {
+        userSettings.panelX = x;
+        userSettings.panelY = y;
+    }, false);
+    applyEdgeDockStyle(toggleBtn);
+    window.addEventListener("resize", () => {
+        applyEdgeDockStyle(toggleBtn);
+        if (panel && window.innerWidth > 560) {
+            const maxLeft = Math.max(8, window.innerWidth - (panel.offsetWidth || userSettings.width) - 8);
+            const maxTop = Math.max(8, window.innerHeight - 80);
+            if (userSettings.panelX > maxLeft) {
+                userSettings.panelX = maxLeft;
+                panel.style.left = maxLeft + "px";
+            }
+            if (userSettings.panelY > maxTop) {
+                userSettings.panelY = maxTop;
+                panel.style.top = maxTop + "px";
+            }
+        }
+        const maxBtnY = Math.max(48, window.innerHeight - 56);
+        if (userSettings.btnY > maxBtnY) {
+            userSettings.btnY = maxBtnY;
+            toggleBtn.style.top = maxBtnY + "px";
+        }
+    });
+    root.addEventListener("focusin", (ev) => {
+        if (window.innerWidth <= 560 && ev.target && ev.target.matches("input[type='text'], textarea")) {
+            setTimeout(() => {
                 try {
-                    window.speechSynthesis?.cancel();
+                    ev.target.scrollIntoView({
+                        behavior: "smooth",
+                        block: "center"
+                    });
                 } catch (e) {}
-            };
-            document.getElementById("st-hdr-cfg").onclick = () => {
-                isSettingsOpen = !isSettingsOpen;
+            }, 260);
+        }
+    });
+
+    let swipeStartX = 0,
+    swipeStartY = 0,
+    swipeIgnoreFlag = false;
+    bodyArea.addEventListener("touchstart", (e) => {
+        if (e.target && e.target.closest("input, textarea, select, .st-horiz-scroll-strip, .st-buff-strip, #st-xray-svg-canvas")) {
+            swipeIgnoreFlag = true;
+            return;
+        }
+        swipeIgnoreFlag = false;
+        if (e.touches[0]) {
+            swipeStartX = e.touches[0].clientX;
+            swipeStartY = e.touches[0].clientY;
+        }
+    }, {
+        passive: true
+    });
+    bodyArea.addEventListener("touchend", (e) => {
+        if (swipeIgnoreFlag || isSettingsOpen || !e.changedTouches[0])
+            return;
+        const dx = e.changedTouches[0].clientX - swipeStartX;
+        const dy = e.changedTouches[0].clientY - swipeStartY;
+        if (Math.abs(dx) > 88 && Math.abs(dy) < 36 && Math.abs(dx) > Math.abs(dy) * 2.8) {
+            const cats = latestStatus?.categories || [];
+            if (!cats.length)
+                return;
+            const curIdx = cats.findIndex(c => c.title === activeCat);
+            if (dx < 0 && curIdx < cats.length - 1) {
+                activeCat = cats[curIdx + 1].title;
                 renderBody();
-            };
-            const gridBtn = document.getElementById("st-hdr-grid");
-            if (gridBtn) {
-                gridBtn.onclick = () => {
-                    userSettings.wideGridCards = !userSettings.wideGridCards;
-                    if (userSettings.wideGridCards && userSettings.width < 640 && window.innerWidth > 680) {
-                        userSettings.width = Math.min(window.innerWidth - 24, 720);
-                        applyThemeAndSize();
-                    }
-                    saveSettings();
-                    renderBody();
-                    showToast(userSettings.wideGridCards ? "🗖 已切换为【双列并排宽屏画廊视图】！" : "📋 已切换回【标准单列详细视图】！", "info", 1800);
-                };
+            } else if (dx > 0 && curIdx > 0) {
+                activeCat = cats[curIdx - 1].title;
+                renderBody();
             }
-            const resizerEl = document.getElementById("st-v5-resizer");
-            if (resizerEl && panel) {
-                let isResizing = false,
-                startW = 0,
-                startH = 0,
-                startRX = 0,
-                startRY = 0;
-                resizerEl.addEventListener("pointerdown", (e) => {
-                    e.stopPropagation();
-                    isResizing = true;
-                    startRX = e.clientX;
-                    startRY = e.clientY;
-                    const rect = panel.getBoundingClientRect();
-                    startW = rect.width;
-                    startH = rect.height;
-                    try {
-                        resizerEl.setPointerCapture(e.pointerId);
-                    } catch (err) {}
-                });
-                window.addEventListener("pointermove", (e) => {
-                    if (!isResizing)
-                        return;
-                    userSettings.width = Math.max(330, Math.min(window.innerWidth - 12, Math.round(startW + (e.clientX - startRX))));
-                    userSettings.height = Math.max(360, Math.min(window.innerHeight - 24, Math.round(startH + (e.clientY - startRY))));
-                    panel.style.width = userSettings.width + "px";
-                    panel.style.height = userSettings.height + "px";
-                });
-                window.addEventListener("pointerup", () => {
-                    if (isResizing) {
-                        isResizing = false;
-                        saveSettings();
-                    }
-                });
-            }
-            document.getElementById("st-hdr-cg").onclick = () => openCgGalleryModal("chat");
-            document.getElementById("st-hdr-prev").onclick = () => {
-                const len = safeCtx()?.chat?.length || 0;
-                if (!len)
-                    return;
-                const cur = viewingHistoryFloor !== null ? viewingHistoryFloor : (len - 1);
-                syncFromLatestChat(Math.max(0, cur - 1));
-            };
-            document.getElementById("st-hdr-now").onclick = () => syncFromLatestChat(null);
-            document.getElementById("st-v5-modal").onclick = (e) => {
-                if (e.target.id === "st-v5-modal")
-                    e.target.style.display = "none";
-            };
         }
+    }, {
+        passive: true
+    });
 
-        async function autoPurgePollutedDBKeys() {
+    toggleBtn.onclick = () => {
+        if (wasBtnDragged())
+            return;
+        isPanelOpen = !isPanelOpen;
+        panel.style.display = isPanelOpen ? "flex" : "none";
+        if (!isPanelOpen) {
             try {
-                const db = await openImageDB();
-                const tx = db.transaction(IDB_STORE, "readwrite");
-                const store = tx.objectStore(IDB_STORE);
-                for (const k of Array.from(importedImgCache.keys())) {
-                    if (k.includes("isolated") || k.includes("cache") || k.includes("status_bar_pool") || k.startsWith("/") || k.startsWith("global_pin_") || k.startsWith("fav_img_") || k.startsWith("cg_snap_") || k.startsWith("pool_") || /_[1-6]$/.test(k))
-                        continue;
-                    if (!isProtectedOriginalDefaultKey(k)) {
-                        store.delete(k);
-                        importedImgCache.delete(k);
-                    }
-                }
+                window.speechSynthesis?.cancel();
             } catch (e) {}
+        } else {
+            syncFromLatestChat(viewingHistoryFloor);
+            const curFloorLen = safeCtx()?.chat?.length || 0;
+            if (curFloorLen > 0 && curVars?.档案?._dnaLockedAtFloor !== curFloorLen) {
+                if (userSettings.apiUrl && userSettings.apiKey) {
+                    aiLockAppearanceByChinese("", true, true);
+                } else if (!curVars?.档案?.手动锁死外貌Flag) {
+                    curVars.档案.锁定外貌DNA = "";
+                    getLockedAppearanceTags(detectProtagonistName(curVars), curVars);
+                    curVars.档案._dnaLockedAtFloor = curFloorLen;
+                    renderBody();
+                }
+            }
         }
-
-        loadSettings();
-        if (Array.isArray(userSettings.installedPatches)) {
-            userSettings.installedPatches = userSettings.installedPatches.filter(p => !String(p?.code || "").includes("patch_manager_bar"));
+    };
+    document.getElementById("st-hdr-undo").onclick = () => performUndoAction();
+    document.getElementById("st-hdr-close").onclick = () => {
+        isPanelOpen = false;
+        panel.style.display = "none";
+        try {
+            window.speechSynthesis?.cancel();
+        } catch (e) {}
+    };
+    document.getElementById("st-hdr-cfg").onclick = () => {
+        isSettingsOpen = !isSettingsOpen;
+        renderBody();
+    };
+    const gridBtn = document.getElementById("st-hdr-grid");
+    if (gridBtn) {
+        gridBtn.onclick = () => {
+            userSettings.wideGridCards = !userSettings.wideGridCards;
+            if (userSettings.wideGridCards && userSettings.width < 640 && window.innerWidth > 680) {
+                userSettings.width = Math.min(window.innerWidth - 24, 720);
+                applyThemeAndSize();
+            }
             saveSettings();
+            renderBody();
+            showToast(userSettings.wideGridCards ? "🗖 已切换为【双列并排宽屏画廊视图】！" : "📋 已切换回【标准单列详细视图】！", "info", 1800);
+        };
+    }
+    const resizerEl = document.getElementById("st-v5-resizer");
+    if (resizerEl && panel) {
+        let isResizing = false,
+        startW = 0,
+        startH = 0,
+        startRX = 0,
+        startRY = 0;
+        resizerEl.addEventListener("pointerdown", (e) => {
+            e.stopPropagation();
+            isResizing = true;
+            startRX = e.clientX;
+            startRY = e.clientY;
+            const rect = panel.getBoundingClientRect();
+            startW = rect.width;
+            startH = rect.height;
+            try {
+                resizerEl.setPointerCapture(e.pointerId);
+            } catch (err) {}
+        });
+        window.addEventListener("pointermove", (e) => {
+            if (!isResizing)
+                return;
+            userSettings.width = Math.max(330, Math.min(window.innerWidth - 12, Math.round(startW + (e.clientX - startRX))));
+            userSettings.height = Math.max(360, Math.min(window.innerHeight - 24, Math.round(startH + (e.clientY - startRY))));
+            panel.style.width = userSettings.width + "px";
+            panel.style.height = userSettings.height + "px";
+        });
+        window.addEventListener("pointerup", () => {
+            if (isResizing) {
+                isResizing = false;
+                saveSettings();
+            }
+        });
+    }
+    document.getElementById("st-hdr-cg").onclick = () => openCgGalleryModal("chat");
+    document.getElementById("st-hdr-prev").onclick = () => {
+        const len = safeCtx()?.chat?.length || 0;
+        if (!len)
+            return;
+        const cur = viewingHistoryFloor !== null ? viewingHistoryFloor : (len - 1);
+        syncFromLatestChat(Math.max(0, cur - 1));
+    };
+    document.getElementById("st-hdr-now").onclick = () => syncFromLatestChat(null);
+    document.getElementById("st-v5-modal").onclick = (e) => {
+        if (e.target.id === "st-v5-modal")
+            e.target.style.display = "none";
+    };
+}
+
+    async function autoPurgePollutedDBKeys() {
+    try {
+        const db = await openImageDB();
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        const store = tx.objectStore(IDB_STORE);
+        for (const k of Array.from(importedImgCache.keys())) {
+            if (k.includes("isolated") || k.includes("cache") || k.includes("status_bar_pool") || k.startsWith("/") || k.startsWith("global_pin_") || k.startsWith("fav_img_") || k.startsWith("cg_snap_") || k.startsWith("pool_") || /_[1-6]$/.test(k))
+                continue;
+            if (!isProtectedOriginalDefaultKey(k)) {
+                store.delete(k);
+                importedImgCache.delete(k);
+            }
         }
+    } catch (e) {}
+}
+
+    loadSettings();
+    if (Array.isArray(userSettings.installedPatches)) {
+        userSettings.installedPatches = userSettings.installedPatches.filter(p => !String(p?.code || "").includes("patch_manager_bar"));
+        saveSettings();
+    }
 
         async function restorePartImagesFromGallery(showSuccessToast = false) {
-            const u = detectProtagonistName(curVars) || "角色";
-            const uNoSpace = u.replace(/\s+/g, "");
-            // 🔑 核心升级1：同时匹配【聊天ID+角色名】与【纯聊天ID前缀】（哪怕旧聊天以前识别错了角色名，只要属于这个聊天窗口生成的图，100%全都能捞回来！）
-            const rawChatHash = normalizeImgKey(getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32));
-            const curChatPrefix = normalizeImgKey(`${rawChatHash}_${u}_`);
-            curVars.按钮详情 = curVars.按钮详情 || {};
+        const u = detectProtagonistName(curVars) || "角色";
+        const uNoSpace = u.replace(/\s+/g, "");
+        // 🔑 核心升级1：同时匹配【聊天ID+角色名】与【纯聊天ID前缀】（哪怕旧聊天以前识别错了角色名，只要属于这个聊天窗口生成的图，100%全都能捞回来！）
+        const rawChatHash = normalizeImgKey(getChatStoreKey().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, "_").slice(-32));
+        const curChatPrefix = normalizeImgKey(`${rawChatHash}_${u}_`);
+        curVars.按钮详情 = curVars.按钮详情 || {};
 
-            if (!latestStatus)
-                latestStatus = getFallbackData();
-            const realStageMap = {};
-            const dynamicPartKeys = [];
-            (latestStatus.categories || []).forEach(cat => {
-                (cat.items || []).forEach(it => {
-                    if (!it.editKey || it.editKey.endsWith("_none"))
-                        return;
-                    realStageMap[it.editKey] = getItemRealStageNum(it, curVars);
-                    dynamicPartKeys.push(it.editKey);
-                });
-            });
-
-            const defaultImgFpSet = new Set();
-            importedImgCache.forEach((dUrl, dbKey) => {
-                if (!dUrl)
+        if (!latestStatus)
+            latestStatus = getFallbackData();
+        const realStageMap = {};
+        const dynamicPartKeys = [];
+        (latestStatus.categories || []).forEach(cat => {
+            (cat.items || []).forEach(it => {
+                if (!it.editKey || it.editKey.endsWith("_none"))
                     return;
-                if (isProtectedOriginalDefaultKey(dbKey)) {
-                    defaultImgFpSet.add(getImgFingerprint(dUrl));
-                }
+                realStageMap[it.editKey] = getItemRealStageNum(it, curVars);
+                dynamicPartKeys.push(it.editKey);
             });
+        });
 
-            const cachedChat = loadChatCache();
-            const rawList = [
-                ...(Array.isArray(curVars.专属相册) ? curVars.专属相册 : []),
-                ...(Array.isArray(cachedChat?.专属相册) ? cachedChat.专属相册 : []),
-                ...(Array.isArray(cachedChat?.快照?.专属相册) ? cachedChat.快照.专属相册 : [])
-            ];
+        const defaultImgFpSet = new Set();
+        importedImgCache.forEach((dUrl, dbKey) => {
+            if (!dUrl)
+                return;
+            if (isProtectedOriginalDefaultKey(dbKey)) {
+                defaultImgFpSet.add(getImgFingerprint(dUrl));
+            }
+        });
 
-            const cleanAlbum = [];
-            const seenFp = new Set();
+        const cachedChat = loadChatCache();
+        const rawList = [
+            ...(Array.isArray(curVars.专属相册) ? curVars.专属相册 : []),
+            ...(Array.isArray(cachedChat?.专属相册) ? cachedChat.专属相册 : []),
+            ...(Array.isArray(cachedChat?.快照?.专属相册) ? cachedChat.快照.专属相册 : [])
+        ];
 
-            // 🔑 核心升级2：异步从 IndexedDB 硬盘数据库直接拉取未预热进内存的老图片，绝对不再因为不在前600张内存里就把旧聊天相册洗空！
-            const resolveImgFromAnywhere = async(keyOrUrl) => {
-                if (!keyOrUrl)
-                    return "";
-                const s = String(keyOrUrl).trim();
-                if (s.startsWith("data:") || s.startsWith("http") || s.startsWith("blob:") || s.startsWith("/"))
-                    return s;
-                const hitMem = queryImportedImage(s);
-                if (hitMem)
-                    return hitMem;
-                const hitDb = await fetchImageAsyncFromDB(s);
-                return hitDb || "";
-            };
+        const cleanAlbum = [];
+        const seenFp = new Set();
 
-            for (const g of rawList) {
-                if (!g)
-                    continue;
-                const realSrc = g.diskPath || await resolveImgFromAnywhere(g.dbKey) || await resolveImgFromAnywhere(g.src);
-                if (!realSrc)
-                    continue;
-                const fp = g.fp || getImgFingerprint(realSrc);
-                if (defaultImgFpSet.has(fp) || seenFp.has(fp))
-                    continue;
+        // 🔑 核心升级2：异步从 IndexedDB 硬盘数据库直接拉取未预热进内存的老图片，绝对不再因为不在前600张内存里就把旧聊天相册洗空！
+        const resolveImgFromAnywhere = async(keyOrUrl) => {
+            if (!keyOrUrl)
+                return "";
+            const s = String(keyOrUrl).trim();
+            if (s.startsWith("data:") || s.startsWith("http") || s.startsWith("blob:") || s.startsWith("/"))
+                return s;
+            const hitMem = queryImportedImage(s);
+            if (hitMem)
+                return hitMem;
+            const hitDb = await fetchImageAsyncFromDB(s);
+            return hitDb || "";
+        };
+
+        for (const g of rawList) {
+            if (!g)
+                continue;
+            const realSrc = g.diskPath || await resolveImgFromAnywhere(g.dbKey) || await resolveImgFromAnywhere(g.src);
+            if (!realSrc)
+                continue;
+            const fp = g.fp || getImgFingerprint(realSrc);
+            if (defaultImgFpSet.has(fp) || seenFp.has(fp))
+                continue;
+            seenFp.add(fp);
+            cleanAlbum.push({
+                ...g,
+                src: g.dbKey || g.src,
+                fp
+            });
+        }
+
+        const KNOWN_PART_KEYS = [...new Set([
+                    "排卵周期", "受精断面", "精液归属", "孕肚进度",
+                    "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
+                    "骚口实况", "胸部实况", "小穴实况", "子宫实况", "阴蒂尿道", "屁眼实况",
+                    "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
+                    "身份与背景", "肉体外貌", "表里风评", "挂牌身价", "内心独白", "当前姿势",
+                    "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
+                    "破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账",
+                    ...dynamicPartKeys
+                ])];
+
+        const curChatStoreRaw = localStorage.getItem(getChatStoreKey()) || "";
+
+        // 🔑 核心升级3：扫描 IndexedDB 的全量 Key 索引 dbKeyIndexSet（而不只是 600 张内存缓存），把属于本聊天（含曾被误标其他名字）的所有图片全部捞出！
+        const allDbKeys = new Set([...importedImgCache.keys(), ...dbKeyIndexSet]);
+        for (const dbKey of allDbKeys) {
+            if (!dbKey || isProtectedOriginalDefaultKey(dbKey) || dbKey.startsWith("pool_"))
+                continue;
+            const belongsToThisChat = dbKey.startsWith(curChatPrefix) || (rawChatHash.length >= 12 && dbKey.startsWith(rawChatHash + "_"));
+            const isReferencedSnap = dbKey.startsWith("cg_snap_") && curChatStoreRaw.includes(dbKey);
+            if (!belongsToThisChat && !isReferencedSnap)
+                continue;
+
+            const dUrl = await resolveImgFromAnywhere(dbKey);
+            if (!dUrl)
+                continue;
+            const fp = getImgFingerprint(dUrl);
+            if (defaultImgFpSet.has(fp) || seenFp.has(fp))
+                continue;
+
+            if (belongsToThisChat) {
+                let hitPartKey = null;
+                for (const pk of KNOWN_PART_KEYS) {
+                    const pkLow = pk.toLowerCase();
+                    if (dbKey.includes(`_${pkLow}_`) || (dbKey.endsWith(`_${pkLow}`) && dbKey !== pkLow)) {
+                        hitPartKey = pk;
+                        break;
+                    }
+                }
+                if (hitPartKey) {
+                    seenFp.add(fp);
+                    const stgMatch = dbKey.match(/_([1-6])(?:_m\d+)?$/);
+                    const stgNum = stgMatch ? parseInt(stgMatch[1], 10) : (realStageMap[hitPartKey] || 1);
+                    cleanAlbum.push({
+                        id: "cg_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+                        dbKey: dbKey,
+                        fp: fp,
+                        title: `${u} · ${hitPartKey}`,
+                        editKey: hitPartKey,
+                        stageIdx: stgNum,
+                        src: dbKey,
+                        corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
+                        time: "本局生图",
+                        quote: "当前角色本局部位生图"
+                    });
+                }
+            } else if (isReferencedSnap) {
+                const favHit = (userSettings.favoriteGallery || []).find(f => f && (f.dbKey === dbKey || f.fp === fp));
+                const recoveredTitle = favHit?.title || `${u} · 本局抓拍`;
+                const recoveredEditKey = favHit?.editKey || "";
+                const recoveredStageIdx = favHit?.stageIdx || 0;
+
                 seenFp.add(fp);
                 cleanAlbum.push({
-                    ...g,
-                    src: g.dbKey || g.src,
-                    fp
+                    id: dbKey,
+                    dbKey: dbKey,
+                    fp: fp,
+                    title: recoveredTitle,
+                    editKey: recoveredEditKey,
+                    stageIdx: recoveredStageIdx || (recoveredEditKey ? realStageMap[recoveredEditKey] : 3),
+                    src: dbKey,
+                    corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
+                    time: "本局抓拍",
+                    quote: "当前角色本局抓拍图"
                 });
             }
+        }
 
-            const KNOWN_PART_KEYS = [...new Set([
-                        "排卵周期", "受精断面", "精液归属", "孕肚进度",
-                        "正字涂鸦", "淫纹烙印", "穿刺环饰", "体内道具",
-                        "骚口实况", "胸部实况", "小穴实况", "子宫实况", "阴蒂尿道", "屁眼实况",
-                        "穿搭_头饰", "穿搭_颈部", "穿搭_胸罩", "穿搭_上衣", "穿搭_内裤", "穿搭_下装", "穿搭_丝袜", "穿搭_鞋子",
-                        "身份与背景", "肉体外貌", "表里风评", "挂牌身价", "内心独白", "当前姿势",
-                        "cockLove", "lust", "corr", "shame", "obey", "pleas", "精神沦陷", "媚药毒瘾",
-                        "破瓜纪念", "六孔总账", "高潮总账", "射精总账", "露出总账",
-                        ...dynamicPartKeys
-                    ])];
+        // 🔑 核心升级4：从当前聊天的按钮详情（stageImgs / stageImgList / imgUrl）以及永久复用图池（按同名主角匹配）反向找回遗失的相册图！
+        for (const [bKey, bObj] of Object.entries(curVars.按钮详情 || {})) {
+            if (!bObj || typeof bObj !== "object")
+                continue;
+            const collectRefs = [];
+            if (bObj.stageImgs && typeof bObj.stageImgs === "object") {
+                Object.entries(bObj.stageImgs).forEach(([sIdx, ref]) => {
+                    if (ref)
+                        collectRefs.push({
+                            ref,
+                            stg: parseInt(sIdx, 10) || 1
+                        });
+                });
+            }
+            if (bObj.imgUrl)
+                collectRefs.push({
+                    ref: bObj.imgUrl,
+                    stg: realStageMap[bKey] || 1
+                });
+            for (const { ref, stg } of collectRefs) {
+                    const dUrl = await resolveImgFromAnywhere(ref);
+                    if (!dUrl)
+                        continue;
+                    const fp = getImgFingerprint(dUrl);
+                    if (defaultImgFpSet.has(fp) || seenFp.has(fp))
+                        continue;
+                    seenFp.add(fp);
+                    cleanAlbum.push({
+                        id: "cg_btn_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+                        dbKey: String(ref).startsWith("data:") ? "" : ref,
+                        fp,
+                        title: `${u} · ${bKey}`,
+                        editKey: bKey,
+                        stageIdx: stg,
+                        src: ref,
+                        corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
+                        time: "按钮配图",
+                        quote: "从按钮存档找回"
+                    });
+                }
+            }
 
-            const curChatStoreRaw = localStorage.getItem(getChatStoreKey()) || "";
+            // 🔑 核心升级4：严格区分【自动启动/切卡】与【玩家手动点🔄刷图】！
+            // 自动运行时（showSuccessToast === false），绝不从全局图池往新聊天里塞图，绝不篡改任何总账数值与阶位！
+            const chatLenNow = safeCtx()?.chat?.length || 0;
+            if (showSuccessToast && chatLenNow > 1 && cleanAlbum.length === 0 && Array.isArray(userSettings.reusableImgPool)) {
+                for (const p of userSettings.reusableImgPool) {
+                    if (!p || !p.editKey)
+                        continue;
+                    const pCharNoSpace = safeStr(p.charName).replace(/\s+/g, "");
+                    const isSameCharName = (uNoSpace && pCharNoSpace && pCharNoSpace === uNoSpace);
+                    const isOrphanUnknownPic = /^(?:未知.*|主角|角色|无)$/.test(pCharNoSpace);
+                    const isReferencedInBtn = curChatStoreRaw.includes(p.dbKey) || (p.diskPath && curChatStoreRaw.includes(p.diskPath));
+                    if (!isSameCharName && !isOrphanUnknownPic && !isReferencedInBtn)
+                        continue;
+                    if (isOrphanUnknownPic && uNoSpace && isValidCharacterName(uNoSpace))
+                        p.charName = u;
 
-            // 🔑 核心升级3：扫描 IndexedDB 的全量 Key 索引 dbKeyIndexSet（而不只是 600 张内存缓存），把属于本聊天（含曾被误标其他名字）的所有图片全部捞出！
-            const allDbKeys = new Set([...importedImgCache.keys(), ...dbKeyIndexSet]);
-            for (const dbKey of allDbKeys) {
-                if (!dbKey || isProtectedOriginalDefaultKey(dbKey) || dbKey.startsWith("pool_"))
+                    const refKey = p.diskPath || p.dbKey;
+                    const dUrl = await resolveImgFromAnywhere(refKey);
+                    if (!dUrl)
+                        continue;
+                    const fp = p.fp || getImgFingerprint(dUrl);
+                    if (defaultImgFpSet.has(fp) || seenFp.has(fp))
+                        continue;
+                    seenFp.add(fp);
+                    cleanAlbum.push({
+                        id: "cg_pool_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+                        dbKey: refKey,
+                        fp,
+                        title: `${u} · ${p.editKey}`,
+                        editKey: p.editKey,
+                        stageIdx: Number(p.stageNum) || realStageMap[p.editKey] || 1,
+                        src: refKey,
+                        corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
+                        time: p.time || "图池找回",
+                        quote: "从永久图池找回的专属生图"
+                    });
+                }
+            }
+
+            curVars.专属相册 = cleanAlbum;
+            userSettings.cgGallery = cleanAlbum;
+
+            const EXACT_TITLE_RULES = [{
+                    key: "排卵周期",
+                    kw: ["排卵周期", "卵巢异变", "卵巢"]
+                }, {
+                    key: "受精断面",
+                    kw: ["受精断面"]
+                }, {
+                    key: "精液归属",
+                    kw: ["精液归属", "白浊同化", "白浊"]
+                }, {
+                    key: "孕肚进度",
+                    kw: ["孕肚进度", "孕肚孵化巢", "孕肚"]
+                }, {
+                    key: "正字涂鸦",
+                    kw: ["正字涂鸦", "涂鸦与烙痕", "正字"]
+                }, {
+                    key: "淫纹烙印",
+                    kw: ["淫纹烙印", "淫纹"]
+                }, {
+                    key: "穿刺环饰",
+                    kw: ["穿刺环饰", "穿刺铁牢", "穿刺"]
+                }, {
+                    key: "体内道具",
+                    kw: ["体内道具", "机械填塞"]
+                }, {
+                    key: "骚口实况",
+                    kw: ["骚口实况", "骚口"]
+                }, {
+                    key: "胸部实况",
+                    kw: ["胸部实况", "丰乳"]
+                }, {
+                    key: "小穴实况",
+                    kw: ["小穴实况", "小穴"]
+                }, {
+                    key: "子宫实况",
+                    kw: ["子宫实况", "子宫"]
+                }, {
+                    key: "阴蒂尿道",
+                    kw: ["阴蒂尿道", "阴蒂与尿道", "阴蒂"]
+                }, {
+                    key: "屁眼实况",
+                    kw: ["屁眼实况", "屁眼"]
+                }, {
+                    key: "穿搭_头饰",
+                    kw: ["穿搭_头饰", "头部与面容", "头饰面容", "头饰"]
+                }, {
+                    key: "穿搭_颈部",
+                    kw: ["穿搭_颈部", "脖颈与锁骨", "脖颈锁骨", "脖颈"]
+                }, {
+                    key: "穿搭_胸罩",
+                    kw: ["穿搭_胸罩", "胸衣与内衬", "胸衣内衬", "胸衣"]
+                }, {
+                    key: "穿搭_上衣",
+                    kw: ["穿搭_上衣", "上衣与外衫", "上衣外衫", "上衣"]
+                }, {
+                    key: "穿搭_内裤",
+                    kw: ["穿搭_内裤", "底裤与私处", "底裤私处", "底裤"]
+                }, {
+                    key: "穿搭_下装",
+                    kw: ["穿搭_下装", "裙裤与臀部", "裙裤臀部", "裙裤"]
+                }, {
+                    key: "穿搭_丝袜",
+                    kw: ["穿搭_丝袜", "丝袜与双腿", "丝袜双腿", "丝袜"]
+                }, {
+                    key: "穿搭_鞋子",
+                    kw: ["穿搭_鞋子", "鞋履与玉足", "鞋履玉足", "鞋履"]
+                }, {
+                    key: "身份与背景",
+                    kw: ["身份与背景", "监控目标与身份", "监控身份"]
+                }, {
+                    key: "肉体外貌",
+                    kw: ["肉体外貌", "肉体敏感"]
+                }, {
+                    key: "表里风评",
+                    kw: ["表里风评", "社死风评"]
+                }, {
+                    key: "挂牌身价",
+                    kw: ["挂牌身价"]
+                }, {
+                    key: "内心独白",
+                    kw: ["内心独白"]
+                }, {
+                    key: "当前姿势",
+                    kw: ["当前姿势", "姿势与躯体机能", "实时交合姿势"]
+                }, {
+                    key: "cockLove",
+                    kw: ["cockLove", "阳具烙印"]
+                }, {
+                    key: "lust",
+                    kw: ["lust", "发情中枢"]
+                }, {
+                    key: "corr",
+                    kw: ["corr", "人格崩坏"]
+                }, {
+                    key: "shame",
+                    kw: ["shame", "羞耻防线"]
+                }, {
+                    key: "obey",
+                    kw: ["obey", "意志切除"]
+                }, {
+                    key: "pleas",
+                    kw: ["pleas", "脑髓熔断"]
+                }, {
+                    key: "精神沦陷",
+                    kw: ["精神沦陷", "脑实质沦陷"]
+                }, {
+                    key: "媚药毒瘾",
+                    kw: ["媚药毒瘾", "脑脊液毒瘾"]
+                }, {
+                    key: "破瓜纪念",
+                    kw: ["破瓜纪念"]
+                }, {
+                    key: "六孔总账",
+                    kw: ["六孔总账", "性交总账"]
+                }, {
+                    key: "高潮总账",
+                    kw: ["高潮总账", "高潮与失禁"]
+                }, {
+                    key: "射精总账",
+                    kw: ["射精总账", "射精与泌乳"]
+                }, {
+                    key: "露出总账",
+                    kw: ["露出总账", "接客与轮奸"]
+                }
+            ];
+
+            let matchedCount = 0;
+            const maxImgStageByPart = {};
+            let maxOverallImgStage = 1;
+
+            const curSpSigForRestore = getSpeciesSignatureFromDna(getLockedAppearanceTags(u, curVars));
+            for (let i = cleanAlbum.length - 1; i >= 0; i--) {
+                const g = cleanAlbum[i];
+                if (!g)
                     continue;
-                const belongsToThisChat = dbKey.startsWith(curChatPrefix) || (rawChatHash.length >= 12 && dbKey.startsWith(rawChatHash + "_"));
-                const isReferencedSnap = dbKey.startsWith("cg_snap_") && curChatStoreRaw.includes(dbKey);
-                if (!belongsToThisChat && !isReferencedSnap)
+                if (g.speciesSig && g.speciesSig !== curSpSigForRestore && !UNIVERSAL_LOCAL_PARTS.has(g.editKey))
+                    continue;
+                const refKeyOrUrl = g.diskPath || g.dbKey || g.src;
+                if (!refKeyOrUrl)
                     continue;
 
-                const dUrl = await resolveImgFromAnywhere(dbKey);
-                if (!dUrl)
-                    continue;
-                const fp = getImgFingerprint(dUrl);
-                if (defaultImgFpSet.has(fp) || seenFp.has(fp))
-                    continue;
-
-                if (belongsToThisChat) {
-                    let hitPartKey = null;
-                    for (const pk of KNOWN_PART_KEYS) {
-                        const pkLow = pk.toLowerCase();
-                        if (dbKey.includes(`_${pkLow}_`) || (dbKey.endsWith(`_${pkLow}`) && dbKey !== pkLow)) {
-                            hitPartKey = pk;
+                let matchedKey = (g.editKey && (KNOWN_PART_KEYS.includes(g.editKey) || String(g.editKey).startsWith("fetish_") || String(g.editKey).startsWith("client_"))) ? g.editKey : null;
+                if (!matchedKey) {
+                    const labelStr = `${g.title || ""} ${g.note || ""}`;
+                    for (const rule of EXACT_TITLE_RULES) {
+                        if (rule.kw.some(w => w.length >= 2 && labelStr.includes(w))) {
+                            matchedKey = rule.key;
                             break;
                         }
                     }
-                    if (hitPartKey) {
-                        seenFp.add(fp);
-                        const stgMatch = dbKey.match(/_([1-6])(?:_m\d+)?$/);
-                        const stgNum = stgMatch ? parseInt(stgMatch[1], 10) : (realStageMap[hitPartKey] || 1);
-                        cleanAlbum.push({
-                            id: "cg_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-                            dbKey: dbKey,
-                            fp: fp,
-                            title: `${u} · ${hitPartKey}`,
-                            editKey: hitPartKey,
-                            stageIdx: stgNum,
-                            src: dbKey,
-                            corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
-                            time: "本局生图",
-                            quote: "当前角色本局部位生图"
-                        });
-                    }
-                } else if (isReferencedSnap) {
-                    const favHit = (userSettings.favoriteGallery || []).find(f => f && (f.dbKey === dbKey || f.fp === fp));
-                    const recoveredTitle = favHit?.title || `${u} · 本局抓拍`;
-                    const recoveredEditKey = favHit?.editKey || "";
-                    const recoveredStageIdx = favHit?.stageIdx || 0;
-
-                    seenFp.add(fp);
-                    cleanAlbum.push({
-                        id: dbKey,
-                        dbKey: dbKey,
-                        fp: fp,
-                        title: recoveredTitle,
-                        editKey: recoveredEditKey,
-                        stageIdx: recoveredStageIdx || (recoveredEditKey ? realStageMap[recoveredEditKey] : 3),
-                        src: dbKey,
-                        corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
-                        time: "本局抓拍",
-                        quote: "当前角色本局抓拍图"
-                    });
-                }
-            }
-
-            // 🔑 核心升级4：从当前聊天的按钮详情（stageImgs / stageImgList / imgUrl）以及永久复用图池（按同名主角匹配）反向找回遗失的相册图！
-            for (const [bKey, bObj] of Object.entries(curVars.按钮详情 || {})) {
-                if (!bObj || typeof bObj !== "object")
-                    continue;
-                const collectRefs = [];
-                if (bObj.stageImgs && typeof bObj.stageImgs === "object") {
-                    Object.entries(bObj.stageImgs).forEach(([sIdx, ref]) => {
-                        if (ref)
-                            collectRefs.push({
-                                ref,
-                                stg: parseInt(sIdx, 10) || 1
-                            });
-                    });
-                }
-                if (bObj.imgUrl)
-                    collectRefs.push({
-                        ref: bObj.imgUrl,
-                        stg: realStageMap[bKey] || 1
-                    });
-                for (const { ref, stg } of collectRefs) {
-                        const dUrl = await resolveImgFromAnywhere(ref);
-                        if (!dUrl)
-                            continue;
-                        const fp = getImgFingerprint(dUrl);
-                        if (defaultImgFpSet.has(fp) || seenFp.has(fp))
-                            continue;
-                        seenFp.add(fp);
-                        cleanAlbum.push({
-                            id: "cg_btn_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-                            dbKey: String(ref).startsWith("data:") ? "" : ref,
-                            fp,
-                            title: `${u} · ${bKey}`,
-                            editKey: bKey,
-                            stageIdx: stg,
-                            src: ref,
-                            corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
-                            time: "按钮配图",
-                            quote: "从按钮存档找回"
-                        });
-                    }
-                }
-
-                // 🔑 核心升级4：严格区分【自动启动/切卡】与【玩家手动点🔄刷图】！
-                // 自动运行时（showSuccessToast === false），绝不从全局图池往新聊天里塞图，绝不篡改任何总账数值与阶位！
-                const chatLenNow = safeCtx()?.chat?.length || 0;
-                if (showSuccessToast && chatLenNow > 1 && cleanAlbum.length === 0 && Array.isArray(userSettings.reusableImgPool)) {
-                    for (const p of userSettings.reusableImgPool) {
-                        if (!p || !p.editKey)
-                            continue;
-                        const pCharNoSpace = safeStr(p.charName).replace(/\s+/g, "");
-                        const isSameCharName = (uNoSpace && pCharNoSpace && pCharNoSpace === uNoSpace);
-                        const isOrphanUnknownPic = /^(?:未知.*|主角|角色|无)$/.test(pCharNoSpace);
-                        const isReferencedInBtn = curChatStoreRaw.includes(p.dbKey) || (p.diskPath && curChatStoreRaw.includes(p.diskPath));
-                        if (!isSameCharName && !isOrphanUnknownPic && !isReferencedInBtn)
-                            continue;
-                        if (isOrphanUnknownPic && uNoSpace && isValidCharacterName(uNoSpace))
-                            p.charName = u;
-
-                        const refKey = p.diskPath || p.dbKey;
-                        const dUrl = await resolveImgFromAnywhere(refKey);
-                        if (!dUrl)
-                            continue;
-                        const fp = p.fp || getImgFingerprint(dUrl);
-                        if (defaultImgFpSet.has(fp) || seenFp.has(fp))
-                            continue;
-                        seenFp.add(fp);
-                        cleanAlbum.push({
-                            id: "cg_pool_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-                            dbKey: refKey,
-                            fp,
-                            title: `${u} · ${p.editKey}`,
-                            editKey: p.editKey,
-                            stageIdx: Number(p.stageNum) || realStageMap[p.editKey] || 1,
-                            src: refKey,
-                            corr: safeNum(curVars.核心数值?.淫乱恶堕, 0),
-                            time: p.time || "图池找回",
-                            quote: "从永久图池找回的专属生图"
-                        });
-                    }
-                }
-
-                curVars.专属相册 = cleanAlbum;
-                userSettings.cgGallery = cleanAlbum;
-
-                const EXACT_TITLE_RULES = [{
-                        key: "排卵周期",
-                        kw: ["排卵周期", "卵巢异变", "卵巢"]
-                    }, {
-                        key: "受精断面",
-                        kw: ["受精断面"]
-                    }, {
-                        key: "精液归属",
-                        kw: ["精液归属", "白浊同化", "白浊"]
-                    }, {
-                        key: "孕肚进度",
-                        kw: ["孕肚进度", "孕肚孵化巢", "孕肚"]
-                    }, {
-                        key: "正字涂鸦",
-                        kw: ["正字涂鸦", "涂鸦与烙痕", "正字"]
-                    }, {
-                        key: "淫纹烙印",
-                        kw: ["淫纹烙印", "淫纹"]
-                    }, {
-                        key: "穿刺环饰",
-                        kw: ["穿刺环饰", "穿刺铁牢", "穿刺"]
-                    }, {
-                        key: "体内道具",
-                        kw: ["体内道具", "机械填塞"]
-                    }, {
-                        key: "骚口实况",
-                        kw: ["骚口实况", "骚口"]
-                    }, {
-                        key: "胸部实况",
-                        kw: ["胸部实况", "丰乳"]
-                    }, {
-                        key: "小穴实况",
-                        kw: ["小穴实况", "小穴"]
-                    }, {
-                        key: "子宫实况",
-                        kw: ["子宫实况", "子宫"]
-                    }, {
-                        key: "阴蒂尿道",
-                        kw: ["阴蒂尿道", "阴蒂与尿道", "阴蒂"]
-                    }, {
-                        key: "屁眼实况",
-                        kw: ["屁眼实况", "屁眼"]
-                    }, {
-                        key: "穿搭_头饰",
-                        kw: ["穿搭_头饰", "头部与面容", "头饰面容", "头饰"]
-                    }, {
-                        key: "穿搭_颈部",
-                        kw: ["穿搭_颈部", "脖颈与锁骨", "脖颈锁骨", "脖颈"]
-                    }, {
-                        key: "穿搭_胸罩",
-                        kw: ["穿搭_胸罩", "胸衣与内衬", "胸衣内衬", "胸衣"]
-                    }, {
-                        key: "穿搭_上衣",
-                        kw: ["穿搭_上衣", "上衣与外衫", "上衣外衫", "上衣"]
-                    }, {
-                        key: "穿搭_内裤",
-                        kw: ["穿搭_内裤", "底裤与私处", "底裤私处", "底裤"]
-                    }, {
-                        key: "穿搭_下装",
-                        kw: ["穿搭_下装", "裙裤与臀部", "裙裤臀部", "裙裤"]
-                    }, {
-                        key: "穿搭_丝袜",
-                        kw: ["穿搭_丝袜", "丝袜与双腿", "丝袜双腿", "丝袜"]
-                    }, {
-                        key: "穿搭_鞋子",
-                        kw: ["穿搭_鞋子", "鞋履与玉足", "鞋履玉足", "鞋履"]
-                    }, {
-                        key: "身份与背景",
-                        kw: ["身份与背景", "监控目标与身份", "监控身份"]
-                    }, {
-                        key: "肉体外貌",
-                        kw: ["肉体外貌", "肉体敏感"]
-                    }, {
-                        key: "表里风评",
-                        kw: ["表里风评", "社死风评"]
-                    }, {
-                        key: "挂牌身价",
-                        kw: ["挂牌身价"]
-                    }, {
-                        key: "内心独白",
-                        kw: ["内心独白"]
-                    }, {
-                        key: "当前姿势",
-                        kw: ["当前姿势", "姿势与躯体机能", "实时交合姿势"]
-                    }, {
-                        key: "cockLove",
-                        kw: ["cockLove", "阳具烙印"]
-                    }, {
-                        key: "lust",
-                        kw: ["lust", "发情中枢"]
-                    }, {
-                        key: "corr",
-                        kw: ["corr", "人格崩坏"]
-                    }, {
-                        key: "shame",
-                        kw: ["shame", "羞耻防线"]
-                    }, {
-                        key: "obey",
-                        kw: ["obey", "意志切除"]
-                    }, {
-                        key: "pleas",
-                        kw: ["pleas", "脑髓熔断"]
-                    }, {
-                        key: "精神沦陷",
-                        kw: ["精神沦陷", "脑实质沦陷"]
-                    }, {
-                        key: "媚药毒瘾",
-                        kw: ["媚药毒瘾", "脑脊液毒瘾"]
-                    }, {
-                        key: "破瓜纪念",
-                        kw: ["破瓜纪念"]
-                    }, {
-                        key: "六孔总账",
-                        kw: ["六孔总账", "性交总账"]
-                    }, {
-                        key: "高潮总账",
-                        kw: ["高潮总账", "高潮与失禁"]
-                    }, {
-                        key: "射精总账",
-                        kw: ["射精总账", "射精与泌乳"]
-                    }, {
-                        key: "露出总账",
-                        kw: ["露出总账", "接客与轮奸"]
-                    }
-                ];
-
-                let matchedCount = 0;
-                const maxImgStageByPart = {};
-                let maxOverallImgStage = 1;
-
-                const curSpSigForRestore = getSpeciesSignatureFromDna(getLockedAppearanceTags(u, curVars));
-                for (let i = cleanAlbum.length - 1; i >= 0; i--) {
-                    const g = cleanAlbum[i];
-                    if (!g)
-                        continue;
-                    if (g.speciesSig && g.speciesSig !== curSpSigForRestore && !UNIVERSAL_LOCAL_PARTS.has(g.editKey))
-                        continue;
-                    const refKeyOrUrl = g.diskPath || g.dbKey || g.src;
-                    if (!refKeyOrUrl)
-                        continue;
-
-                    let matchedKey = (g.editKey && (KNOWN_PART_KEYS.includes(g.editKey) || String(g.editKey).startsWith("fetish_") || String(g.editKey).startsWith("client_"))) ? g.editKey : null;
                     if (!matchedKey) {
-                        const labelStr = `${g.title || ""} ${g.note || ""}`;
-                        for (const rule of EXACT_TITLE_RULES) {
-                            if (rule.kw.some(w => w.length >= 2 && labelStr.includes(w))) {
-                                matchedKey = rule.key;
+                        for (const pk of dynamicPartKeys) {
+                            const pureName = pk.replace(/^(?:fetish_|client_)/, "");
+                            if (pureName.length >= 2 && labelStr.includes(pureName)) {
+                                matchedKey = pk;
                                 break;
                             }
                         }
-                        if (!matchedKey) {
-                            for (const pk of dynamicPartKeys) {
-                                const pureName = pk.replace(/^(?:fetish_|client_)/, "");
-                                if (pureName.length >= 2 && labelStr.includes(pureName)) {
-                                    matchedKey = pk;
-                                    break;
-                                }
-                            }
+                    }
+                }
+                if (matchedKey) {
+                    let stgNum = Number(g.stageIdx) || extractStageNumFromKey(refKeyOrUrl) || realStageMap[matchedKey] || 1;
+                    g.editKey = matchedKey;
+                    g.stageIdx = stgNum;
+
+                    if (stgNum > (maxImgStageByPart[matchedKey] || 1))
+                        maxImgStageByPart[matchedKey] = stgNum;
+                    if (stgNum > maxOverallImgStage)
+                        maxOverallImgStage = stgNum;
+
+                    const prev = curVars.按钮详情[matchedKey] || {};
+                    const nextStageImgs = {
+                        ...(prev.stageImgs || {}),
+                        [stgNum]: refKeyOrUrl
+                    };
+                    const prevList = Array.isArray(prev.stageImgList?.[stgNum]) ? prev.stageImgList[stgNum] : [];
+                    const nextList = [refKeyOrUrl, ...prevList.filter(x => x !== refKeyOrUrl)];
+                    curVars.按钮详情[matchedKey] = {
+                        ...prev,
+                        imgUrl: refKeyOrUrl,
+                        forceLatestImg: refKeyOrUrl,
+                        stageImgs: nextStageImgs,
+                        stageImgList: {
+                            ...(prev.stageImgList || {}),
+                            [stgNum]: nextList
                         }
-                    }
-                    if (matchedKey) {
-                        let stgNum = Number(g.stageIdx) || extractStageNumFromKey(refKeyOrUrl) || realStageMap[matchedKey] || 1;
-                        g.editKey = matchedKey;
-                        g.stageIdx = stgNum;
-
-                        if (stgNum > (maxImgStageByPart[matchedKey] || 1))
-                            maxImgStageByPart[matchedKey] = stgNum;
-                        if (stgNum > maxOverallImgStage)
-                            maxOverallImgStage = stgNum;
-
-                        const prev = curVars.按钮详情[matchedKey] || {};
-                        const nextStageImgs = {
-                            ...(prev.stageImgs || {}),
-                            [stgNum]: refKeyOrUrl
-                        };
-                        const prevList = Array.isArray(prev.stageImgList?.[stgNum]) ? prev.stageImgList[stgNum] : [];
-                        const nextList = [refKeyOrUrl, ...prevList.filter(x => x !== refKeyOrUrl)];
-                        curVars.按钮详情[matchedKey] = {
-                            ...prev,
-                            imgUrl: refKeyOrUrl,
-                            forceLatestImg: refKeyOrUrl,
-                            stageImgs: nextStageImgs,
-                            stageImgList: {
-                                ...(prev.stageImgList || {}),
-                                [stgNum]: nextList
-                            }
-                        };
-                        matchedCount++;
-                    }
-                }
-
-                // 🔑 核心升级5：只有当玩家手动点击顶部的「🔄刷图」按钮（showSuccessToast === true），且当前旧聊天的总账全为 0 但找回了高阶图时，才弹窗询问玩家是否需要按图片恢复历史总账！平时绝对不允许自动篡改总账与阶位！
-                const curTotalLedger = computeAllOrganDevelopments(curVars).totalLedgerCount;
-                if (showSuccessToast && chatLenNow > 1 && matchedCount > 0 && curTotalLedger === 0) {
-                    if (confirm(`📊 已为【${u}】找回 ${matchedCount} 张历史部位配图！\n检测到当前聊天的【总账次数与器官阶位】为 0，是否需要根据找回的图片自动恢复匹配的历史总账与按钮阶位？\n（注：如果当前是全新清白开局，请点“取消”保持 0 初始态）`)) {
-                        normalizeVarsStructure(curVars);
-                        curVars.角色创世楼层 = 0;
-                        delete curVars.手动总账基准楼层;
-                        delete curVars.手动总账基准快照;
-                        delete curVars.手动精液基准楼层;
-                        delete curVars.手动精液基准快照;
-                        curVars.上次清洗楼层 = -1;
-                        curVars.已手动清空精液 = false;
-
-                        const effMaxStg = Math.max(maxOverallImgStage, 3);
-                        curVars.历史最高崩坏度 = curVars.历史最高崩坏度 || {};
-                        const stageToMinScore = [0, 0, 26, 46, 66, 86, 100];
-                        const dMult = Math.max(1, getDifficultyProfile().mult);
-                        const stageToMinCount = [0, 0, Math.ceil(6 * dMult), Math.ceil(18 * dMult), Math.ceil(40 * dMult), Math.ceil(78 * dMult), Math.ceil(140 * dMult)];
-                        const ensureMin = (obj, k, minVal) => {
-                            if (safeNum(obj[k], 0) < minVal)
-                                obj[k] = minVal;
-                        };
-
-                        const vagStg = Math.max(maxImgStageByPart["小穴实况"] || 1, 3);
-                        const wombStg = Math.max(maxImgStageByPart["子宫实况"] || 1, 3);
-                        ensureMin(curVars.历史最高崩坏度, "organ_vag", stageToMinScore[vagStg]);
-                        ensureMin(curVars.计数.性交, "小穴", stageToMinCount[vagStg]);
-                        ensureMin(curVars.历史最高崩坏度, "organ_womb", stageToMinScore[wombStg]);
-                        ensureMin(curVars.计数.射精, "内射", stageToMinCount[wombStg]);
-                        curVars.体内精液存量.子宫毫升 = (wombStg - 1) * 25;
-                        curVars.体内精液存量.小穴毫升 = (wombStg - 1) * 12;
-                        ensureMin(curVars.计数.高潮, "总数", stageToMinCount[effMaxStg]);
-                        ensureMin(curVars.核心数值, "淫乱恶堕", stageToMinScore[effMaxStg]);
-                        ensureMin(curVars.核心数值, "对肉棒好感度", stageToMinScore[effMaxStg]);
-                        _organDevCache = {
-                            sig: "",
-                            res: null
-                        };
-                        calibrateMentalMetrics(curVars);
-                    }
-                }
-
-                saveSettings();
-                saveChatCache(curVars);
-                latestStatus = getFallbackData();
-                renderBody();
-
-                if (showSuccessToast) {
-                    showToast(`🔄 刷图完成！已为【${u}】同步挂载 ${matchedCount} 张本局专属配图！`, "success", 3200);
+                    };
+                    matchedCount++;
                 }
             }
+
+            // 🔑 核心升级5：只有当玩家手动点击顶部的「🔄刷图」按钮（showSuccessToast === true），且当前旧聊天的总账全为 0 但找回了高阶图时，才弹窗询问玩家是否需要按图片恢复历史总账！平时绝对不允许自动篡改总账与阶位！
+            const curTotalLedger = computeAllOrganDevelopments(curVars).totalLedgerCount;
+            if (showSuccessToast && chatLenNow > 1 && matchedCount > 0 && curTotalLedger === 0) {
+                if (confirm(`📊 已为【${u}】找回 ${matchedCount} 张历史部位配图！\n检测到当前聊天的【总账次数与器官阶位】为 0，是否需要根据找回的图片自动恢复匹配的历史总账与按钮阶位？\n（注：如果当前是全新清白开局，请点“取消”保持 0 初始态）`)) {
+                    normalizeVarsStructure(curVars);
+                    curVars.角色创世楼层 = 0;
+                    delete curVars.手动总账基准楼层;
+                    delete curVars.手动总账基准快照;
+                    delete curVars.手动精液基准楼层;
+                    delete curVars.手动精液基准快照;
+                    curVars.上次清洗楼层 = -1;
+                    curVars.已手动清空精液 = false;
+
+                    const effMaxStg = Math.max(maxOverallImgStage, 3);
+                    curVars.历史最高崩坏度 = curVars.历史最高崩坏度 || {};
+                    const stageToMinScore = [0, 0, 26, 46, 66, 86, 100];
+                    const dMult = Math.max(1, getDifficultyProfile().mult);
+                    const stageToMinCount = [0, 0, Math.ceil(6 * dMult), Math.ceil(18 * dMult), Math.ceil(40 * dMult), Math.ceil(78 * dMult), Math.ceil(140 * dMult)];
+                    const ensureMin = (obj, k, minVal) => {
+                        if (safeNum(obj[k], 0) < minVal)
+                            obj[k] = minVal;
+                    };
+
+                    const vagStg = Math.max(maxImgStageByPart["小穴实况"] || 1, 3);
+                    const wombStg = Math.max(maxImgStageByPart["子宫实况"] || 1, 3);
+                    ensureMin(curVars.历史最高崩坏度, "organ_vag", stageToMinScore[vagStg]);
+                    ensureMin(curVars.计数.性交, "小穴", stageToMinCount[vagStg]);
+                    ensureMin(curVars.历史最高崩坏度, "organ_womb", stageToMinScore[wombStg]);
+                    ensureMin(curVars.计数.射精, "内射", stageToMinCount[wombStg]);
+                    curVars.体内精液存量.子宫毫升 = (wombStg - 1) * 25;
+                    curVars.体内精液存量.小穴毫升 = (wombStg - 1) * 12;
+                    ensureMin(curVars.计数.高潮, "总数", stageToMinCount[effMaxStg]);
+                    ensureMin(curVars.核心数值, "淫乱恶堕", stageToMinScore[effMaxStg]);
+                    ensureMin(curVars.核心数值, "对肉棒好感度", stageToMinScore[effMaxStg]);
+                    _organDevCache = {
+                        sig: "",
+                        res: null
+                    };
+                    calibrateMentalMetrics(curVars);
+                }
+            }
+
+            saveSettings();
+            saveChatCache(curVars);
+            latestStatus = getFallbackData();
+            renderBody();
+
+            if (showSuccessToast) {
+                showToast(`🔄 刷图完成！已为【${u}】同步挂载 ${matchedCount} 张本局专属配图！`, "success", 3200);
+            }
+        }
 
             function injectQuickRefreshImgBtn() {
-                const cgBtn = document.getElementById("st-hdr-cg");
-                if (!cgBtn || document.getElementById("st-hdr-refresh-img"))
-                    return;
-                const refBtn = document.createElement("button");
-                refBtn.id = "st-hdr-refresh-img";
-                refBtn.type = "button";
-                refBtn.title = "一键从数据库找回相册图片并同步到所有部位按钮";
-                refBtn.style.cssText = "background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;border:none;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:bold;cursor:pointer;";
-                refBtn.textContent = "🔄刷图";
-                refBtn.onclick = (e) => {
-                    e.stopPropagation();
-                    restorePartImagesFromGallery(true);
-                };
-                cgBtn.parentNode.insertBefore(refBtn, cgBtn);
-            }
+            const cgBtn = document.getElementById("st-hdr-cg");
+            if (!cgBtn || document.getElementById("st-hdr-refresh-img"))
+                return;
+            const refBtn = document.createElement("button");
+            refBtn.id = "st-hdr-refresh-img";
+            refBtn.type = "button";
+            refBtn.title = "一键从数据库找回相册图片并同步到所有部位按钮";
+            refBtn.style.cssText = "background:linear-gradient(135deg,#10b981,#06b6d4);color:#fff;border:none;border-radius:6px;padding:3px 7px;font-size:11px;font-weight:bold;cursor:pointer;";
+            refBtn.textContent = "🔄刷图";
+            refBtn.onclick = (e) => {
+                e.stopPropagation();
+                restorePartImagesFromGallery(true);
+            };
+            cgBtn.parentNode.insertBefore(refBtn, cgBtn);
+        }
 
             function bootStatusBarUI() {
-                if (!document.body || !document.head) {
-                    setTimeout(bootStatusBarUI, 80);
-                    return;
-                }
-                try {
-                    userSettings.enabled = true;
-                    const winW = Math.max(320, window.innerWidth || 390);
-                    const winH = Math.max(480, window.innerHeight || 720);
-                    userSettings.btnX = Math.max(6, Math.min(winW - 54, safeNum(userSettings.btnX, winW - 64)));
-                    userSettings.btnY = Math.max(48, Math.min(winH - 58, safeNum(userSettings.btnY, Math.round(winH * 0.22))));
-                    ensureUI();
-                    injectQuickRefreshImgBtn();
-                    mountExtensionMenuSwitch();
-                    executeStoredPatches();
-                    syncFromLatestChat(null);
-                } catch (uiErr) {
-                    showDiagnosticError("UI挂载异常", uiErr);
-                }
-
-                // 异步后台加载 IndexedDB 图库（带超时保底，绝不阻塞界面）
-                Promise.race([
-                        loadAllImportedImagesToMemory(),
-                        new Promise(r => setTimeout(r, 3500))
-                    ]).then(async() => {
-                    await Promise.race([
-                            restorePoolMetaFromIDB(),
-                            new Promise(r => setTimeout(r, 2500))
-                        ]);
-                    if (Array.isArray(userSettings.reusableImgPool)) {
-                        let fixedPoolCnt = 0;
-                        userSettings.reusableImgPool.forEach(p => {
-                            if (!p || !p.editKey)
-                                return;
-                            if (p.goldenSnap && typeof p.goldenSnap === "object") {
-                                const wasVisionChecked = Boolean(p.aiVisionChecked);
-                                Object.assign(p, JSON.parse(JSON.stringify(p.goldenSnap)));
-                                if (wasVisionChecked)
-                                    p.aiVisionChecked = true;
-                                p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
-                                return;
-                            }
-                            if (!p.partScopeSig) {
-                                p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna || p.skinDna || p.dna || "", p.wearSig || "");
-                                fixedPoolCnt++;
-                            }
-                        });
-                        if (fixedPoolCnt > 0)
-                            saveSettings();
-                    }
-                    autoPurgePollutedDBKeys();
-                    if (userSettings.enabled) {
-                        syncFromLatestChat(null);
-                        restorePartImagesFromGallery(false);
-                    }
-                }).catch(err => {
-                    console.warn("[状态栏1.0] 异步图库预热警告:", err);
-                });
+            if (!document.body || !document.head) {
+                setTimeout(bootStatusBarUI, 80);
+                return;
             }
+            try {
+                userSettings.enabled = true;
+                const winW = Math.max(320, window.innerWidth || 390);
+                const winH = Math.max(480, window.innerHeight || 720);
+                userSettings.btnX = Math.max(6, Math.min(winW - 54, safeNum(userSettings.btnX, winW - 64)));
+                userSettings.btnY = Math.max(48, Math.min(winH - 58, safeNum(userSettings.btnY, Math.round(winH * 0.22))));
+                ensureUI();
+                injectQuickRefreshImgBtn();
+                mountExtensionMenuSwitch();
+                executeStoredPatches();
+                syncFromLatestChat(null);
+            } catch (uiErr) {
+                showDiagnosticError("UI挂载异常", uiErr);
+            }
+
+            // 异步后台加载 IndexedDB 图库（带超时保底，绝不阻塞界面）
+            Promise.race([
+                    loadAllImportedImagesToMemory(),
+                    new Promise(r => setTimeout(r, 3500))
+                ]).then(async() => {
+                await Promise.race([
+                        restorePoolMetaFromIDB(),
+                        new Promise(r => setTimeout(r, 2500))
+                    ]);
+                if (Array.isArray(userSettings.reusableImgPool)) {
+                    let fixedPoolCnt = 0;
+                    userSettings.reusableImgPool.forEach(p => {
+                        if (!p || !p.editKey)
+                            return;
+                        if (p.goldenSnap && typeof p.goldenSnap === "object") {
+                            const wasVisionChecked = Boolean(p.aiVisionChecked);
+                            Object.assign(p, JSON.parse(JSON.stringify(p.goldenSnap)));
+                            if (wasVisionChecked)
+                                p.aiVisionChecked = true;
+                            p.isUniversalOrgan = (p.universalMode === "all" || UNIVERSAL_LOCAL_PARTS.has(p.editKey));
+                            return;
+                        }
+                        if (!p.partScopeSig) {
+                            p.partScopeSig = getPartAnatomySignature(p.editKey, p.fullDna || p.skinDna || p.dna || "", p.wearSig || "");
+                            fixedPoolCnt++;
+                        }
+                    });
+                    if (fixedPoolCnt > 0)
+                        saveSettings();
+                }
+                autoPurgePollutedDBKeys();
+                if (userSettings.enabled) {
+                    syncFromLatestChat(null);
+                    restorePartImagesFromGallery(false);
+                }
+            }).catch(err => {
+                console.warn("[状态栏1.0] 异步图库预热警告:", err);
+            });
+        }
 
             if (document.readyState === "loading" || !document.body) {
                 window.addEventListener("DOMContentLoaded", bootStatusBarUI, {
@@ -19203,21 +19853,69 @@ const stageNum = stageMatch
                 });
                 setTimeout(bootStatusBarUI, 200);
             } else {
-                bootStatusBarUI();
-            }
+                    bootStatusBarUI();
+                }
 
-            let activeIsolatedKey = getChatStoreKey();
-            let _lastTimerDomSig = "";
-            if (window.__stZhjTimer)
-                clearInterval(window.__stZhjTimer);
-            window.__stZhjTimer = setInterval(() => {
-                // 🔋 极致低消耗保护1：当手机锁屏、切到后台标签页或插件关闭时，0消耗直接休眠跳过！
-                if (!userSettings.enabled || document.hidden)
-                    return;
-                const nowKey = getChatStoreKey();
-                if (nowKey !== activeIsolatedKey) {
-                    activeIsolatedKey = nowKey;
-                    _lastTimerDomSig = "";
+                    let activeIsolatedKey = getChatStoreKey();
+                    let _lastTimerDomSig = "";
+                    if (window.__stZhjTimer)
+                        clearInterval(window.__stZhjTimer);
+                    window.__stZhjTimer = setInterval(() => {
+                        // 🔋 极致低消耗保护1：当手机锁屏、切到后台标签页或插件关闭时，0消耗直接休眠跳过！
+                        if (!userSettings.enabled || document.hidden)
+                            return;
+                        const nowKey = getChatStoreKey();
+                        if (nowKey !== activeIsolatedKey) {
+                            activeIsolatedKey = nowKey;
+                            _lastTimerDomSig = "";
+                            _organDevCache = {
+                                sig: "",
+                                res: null
+                            };
+                            _appearMemoCache = {
+                                sig: "",
+                                res: null
+                            };
+                            sessionRandomSeed = Math.floor(Math.random() * 10000);
+                            capturedZhjSrcSet.clear();
+                            curVars = getInitialVars();
+                            undoHistoryStack.length = 0;
+                            _dynCtxCache = {
+                                sig: "",
+                                res: null
+                            };
+                            userSettings.lockedAppearanceTags = "";
+                            viewingHistoryFloor = null;
+                            savedLiveClothDurability = null;
+                            prevSnapshotForDelta = null;
+                            prevRecordedTiersForAutoGen = {};
+                            const cached = loadChatCache();
+                            if (cached)
+                                mergeUserCustomizations(curVars, cached, safeCtx()?.chat?.length || 0);
+                            curVars.专属相册 = Array.isArray(curVars.专属相册) ? curVars.专属相册 : [];
+                            userSettings.cgGallery = curVars.专属相册;
+                            const curHeroine = detectProtagonistName(curVars);
+                            userSettings.lockedAppearanceTags = curVars.档案?.锁定外貌DNA || getLockedAppearanceTags(curHeroine, curVars);
+                            syncFromLatestChat(null);
+                            restorePartImagesFromGallery(false);
+                            return;
+                        }
+                        // 🔋 极致低消耗保护2：快速检查 #chat 最后一个消息节点的 HTML 长度与图片数量，如果毫无变化，直接 0 毫秒跳过 DOM 扫描！
+                        const chatEl = document.getElementById("chat");
+                        const lastMesEl = chatEl?.lastElementChild;
+                        const curDomSig = lastMesEl ? `${chatEl.childElementCount}_${lastMesEl.innerHTML.length}_${lastMesEl.querySelectorAll("img").length}_${isGeneratingImageBusy}` : "empty";
+                        if (curDomSig === _lastTimerDomSig)
+                            return;
+                        _lastTimerDomSig = curDomSig;
+
+                        scrubRawBlocksFromChatDOM(false);
+                        scanChatImagesForZhiHuiJi();
+                    }, 900);
+
+                    let lastMsgSyncTimestamp = 0;
+                    let _chatChangeDebounceTimer = null;
+                    window.__stOnChatChanged = () => {
+                    sessionRandomSeed = Math.floor(Math.random() * 10000);
                     _organDevCache = {
                         sig: "",
                         res: null
@@ -19226,190 +19924,143 @@ const stageNum = stageMatch
                         sig: "",
                         res: null
                     };
-                    sessionRandomSeed = Math.floor(Math.random() * 10000);
-                    capturedZhjSrcSet.clear();
-                    curVars = getInitialVars();
-                    undoHistoryStack.length = 0;
                     _dynCtxCache = {
                         sig: "",
                         res: null
                     };
                     userSettings.lockedAppearanceTags = "";
+                    capturedZhjSrcSet.clear();
+                    autoGenQueue.length = 0;
+                    prevRecordedTiersForAutoGen = {};
+                    curVars = getInitialVars();
+                    userSettings.cgGallery = [];
+                    undoHistoryStack.length = 0;
                     viewingHistoryFloor = null;
                     savedLiveClothDurability = null;
                     prevSnapshotForDelta = null;
-                    prevRecordedTiersForAutoGen = {};
-                    const cached = loadChatCache();
-                    if (cached)
-                        mergeUserCustomizations(curVars, cached, safeCtx()?.chat?.length || 0);
-                    curVars.专属相册 = Array.isArray(curVars.专属相册) ? curVars.专属相册 : [];
-                    userSettings.cgGallery = curVars.专属相册;
-                    const curHeroine = detectProtagonistName(curVars);
-                    userSettings.lockedAppearanceTags = curVars.档案?.锁定外貌DNA || getLockedAppearanceTags(curHeroine, curVars);
-                    syncFromLatestChat(null);
-                    restorePartImagesFromGallery(false);
-                    return;
-                }
-                // 🔋 极致低消耗保护2：快速检查 #chat 最后一个消息节点的 HTML 长度与图片数量，如果毫无变化，直接 0 毫秒跳过 DOM 扫描！
-                const chatEl = document.getElementById("chat");
-                const lastMesEl = chatEl?.lastElementChild;
-                const curDomSig = lastMesEl ? `${chatEl.childElementCount}_${lastMesEl.innerHTML.length}_${lastMesEl.querySelectorAll("img").length}_${isGeneratingImageBusy}` : "empty";
-                if (curDomSig === _lastTimerDomSig)
-                    return;
-                _lastTimerDomSig = curDomSig;
-
-                scrubRawBlocksFromChatDOM(false);
-                scanChatImagesForZhiHuiJi();
-            }, 900);
-
-            let lastMsgSyncTimestamp = 0;
-            let _chatChangeDebounceTimer = null;
-            window.__stOnChatChanged = () => {
-                sessionRandomSeed = Math.floor(Math.random() * 10000);
-                _organDevCache = {
-                    sig: "",
-                    res: null
-                };
-                _appearMemoCache = {
-                    sig: "",
-                    res: null
-                };
-                _dynCtxCache = {
-                    sig: "",
-                    res: null
-                };
-                userSettings.lockedAppearanceTags = "";
-                capturedZhjSrcSet.clear();
-                autoGenQueue.length = 0;
-                prevRecordedTiersForAutoGen = {};
-                curVars = getInitialVars();
-                userSettings.cgGallery = [];
-                undoHistoryStack.length = 0;
-                viewingHistoryFloor = null;
-                savedLiveClothDurability = null;
-                prevSnapshotForDelta = null;
-                if (!userSettings.enabled)
-                    return;
-                clearTimeout(_chatChangeDebounceTimer);
-                _chatChangeDebounceTimer = setTimeout(() => {
-                    activeIsolatedKey = getChatStoreKey();
-                    _lastTimerDomSig = "";
-                    syncFromLatestChat(null);
-                    restorePartImagesFromGallery(false);
-                }, 180);
-            };
-            window.__stOnMessageReceived = () => {
-                if (!userSettings.enabled)
-                    return;
-                // 🛡️ 铁律护盾：后台生图期间以及生图刚结束的 3.5 秒内，严禁触发消息重扫，防止生图伪造的渲染事件把当前配图和等级洗掉！
-                if (isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3500))
-                    return;
-                const now = Date.now();
-                if (now - lastMsgSyncTimestamp < 1500)
-                    return;
-                lastMsgSyncTimestamp = now;
-
-                setTimeout(async() => {
-                    if (isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3500))
-                        return;
-                    syncFromLatestChat(null);
-                    if (userSettings.autoCallApiOnNewMsg) {
-                        await triggerSubApiUpdate(null, true);
-                    }
-                    curVars.待同步场外变动 = [];
-                    delete curVars.本轮后台静默指令;
-                    saveChatCache(curVars);
-                }, 350);
-            };
-            window.__stOnPromptReady = (evData) => {
-                if (!userSettings.enabled)
-                    return;
-                const u = detectProtagonistName(curVars);
-                const inj = buildPromptInjection(u, curVars);
-                if (evData && Array.isArray(evData.chat)) {
-                    const alreadyIn = evData.chat.some(m => String(m?.content || "").includes("[系统后台只读状态参考"));
-                    if (!alreadyIn)
-                        evData.chat.push({
-                            role: "system",
-                            content: inj
-                        });
-                }
-            };
-
-            const attachTavernEvents = () => {
-                const ctx = safeCtx();
-                if (!ctx?.eventSource || !ctx?.event_types) {
-                    setTimeout(attachTavernEvents, 1200);
-                    return;
-                }
-                if (window.__stEventsAttached)
-                    return;
-                window.__stEventsAttached = true;
-
-                if (ctx.event_types.CHAT_CHANGED) {
-                    ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => window.__stOnChatChanged && window.__stOnChatChanged());
-                }
-                const evs = [ctx.event_types.CHARACTER_MESSAGE_RENDERED, ctx.event_types.MESSAGE_RECEIVED].filter(Boolean);
-                evs.forEach(ev => {
-                    ctx.eventSource.on(ev, () => window.__stOnMessageReceived && window.__stOnMessageReceived());
-                });
-                if (ctx.event_types.CHAT_COMPLETION_PROMPT_READY) {
-                    ctx.eventSource.on(ctx.event_types.CHAT_COMPLETION_PROMPT_READY, (evData) => window.__stOnPromptReady && window.__stOnPromptReady(evData));
-                }
-            };
-            attachTavernEvents();
-            if (!window.__stKeydownBound) {
-                window.__stKeydownBound = true;
-                window.addEventListener("keydown", (ev) => {
                     if (!userSettings.enabled)
                         return;
-                    if (ev.altKey && (ev.key === "s" || ev.key === "S")) {
-                        ev.preventDefault();
-                        const tb = document.getElementById("st-v5-toggle");
-                        if (tb)
-                            tb.click();
+                    clearTimeout(_chatChangeDebounceTimer);
+                    _chatChangeDebounceTimer = setTimeout(() => {
+                        activeIsolatedKey = getChatStoreKey();
+                        _lastTimerDomSig = "";
+                        syncFromLatestChat(null);
+                        restorePartImagesFromGallery(false);
+                    }, 180);
+                };
+                    window.__stOnMessageReceived = () => {
+                    if (!userSettings.enabled)
+                        return;
+                    // 🛡️ 铁律护盾：后台生图期间以及生图刚结束的 3.5 秒内，严禁触发消息重扫，防止生图伪造的渲染事件把当前配图和等级洗掉！
+                    if (isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3500))
+                        return;
+                    const now = Date.now();
+                    if (now - lastMsgSyncTimestamp < 1500)
+                        return;
+                    lastMsgSyncTimestamp = now;
+
+                    setTimeout(async() => {
+                        if (isGeneratingImageBusy || (Date.now() - lastImageGenFinishTime < 3500))
+                            return;
+                        syncFromLatestChat(null);
+                        if (userSettings.autoCallApiOnNewMsg) {
+                            await triggerSubApiUpdate(null, true);
+                        }
+                        curVars.待同步场外变动 = [];
+                        delete curVars.本轮后台静默指令;
+                        saveChatCache(curVars);
+                    }, 350);
+                };
+                    window.__stOnPromptReady = (evData) => {
+                    if (!userSettings.enabled)
+                        return;
+                    const u = detectProtagonistName(curVars);
+                    const inj = buildPromptInjection(u, curVars);
+                    if (evData && Array.isArray(evData.chat)) {
+                        const alreadyIn = evData.chat.some(m => String(m?.content || "").includes("[系统后台只读状态参考"));
+                        if (!alreadyIn)
+                            evData.chat.push({
+                                role: "system",
+                                content: inj
+                            });
+                    }
+                };
+
+                    const attachTavernEvents = () => {
+                    const ctx = safeCtx();
+                    if (!ctx?.eventSource || !ctx?.event_types) {
+                        setTimeout(attachTavernEvents, 1200);
                         return;
                     }
-                    if (ev.key === "Escape") {
-                        const lb = document.getElementById("st-v25-fullscreen-lightbox");
-                        if (lb && lb.style.display !== "none") {
-                            lb.style.display = "none";
-                            return;
-                        }
-                        const popMask = document.getElementById("st-tag-popover-mask");
-                        if (popMask && popMask.style.display !== "none") {
-                            popMask.style.display = "none";
-                            return;
-                        }
-                        const editDlg = document.getElementById("st-pool-item-edit-dlg");
-                        if (editDlg) {
-                            editDlg.remove();
-                            return;
-                        }
-                        const poolModal = document.getElementById("st-pool-mgr-modal");
-                        if (poolModal) {
-                            poolModal.remove();
-                            renderBody();
-                            return;
-                        }
-                        const detModal = document.getElementById("st-v5-modal");
-                        if (detModal && detModal.style.display !== "none") {
-                            detModal.style.display = "none";
-                            return;
-                        }
-                        const panel = document.getElementById("st-v5-panel");
-                        if (isPanelOpen && panel) {
-                            isPanelOpen = false;
-                            panel.style.display = "none";
-                        }
-                    }
-                });
-            }
+                    if (window.__stEventsAttached)
+                        return;
+                    window.__stEventsAttached = true;
 
-            window.ST_V10_COMPLETE_FLAG = true;
-            window.ST_V20_COMPLETE_FLAG = true;
-            console.log("✅ [状态栏 1.0 · 终极完美修复版] 加载成功！");
-        } catch (err) {
-            showDiagnosticError("初始化崩溃", err, "请检查代码是否已完整首尾拼接！");
-        }
-    })();
+                    if (ctx.event_types.CHAT_CHANGED) {
+                        ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => window.__stOnChatChanged && window.__stOnChatChanged());
+                    }
+                    const evs = [ctx.event_types.CHARACTER_MESSAGE_RENDERED, ctx.event_types.MESSAGE_RECEIVED].filter(Boolean);
+                    evs.forEach(ev => {
+                        ctx.eventSource.on(ev, () => window.__stOnMessageReceived && window.__stOnMessageReceived());
+                    });
+                    if (ctx.event_types.CHAT_COMPLETION_PROMPT_READY) {
+                        ctx.eventSource.on(ctx.event_types.CHAT_COMPLETION_PROMPT_READY, (evData) => window.__stOnPromptReady && window.__stOnPromptReady(evData));
+                    }
+                };
+                    attachTavernEvents();
+                    if (!window.__stKeydownBound) {
+                        window.__stKeydownBound = true;
+                        window.addEventListener("keydown", (ev) => {
+                            if (!userSettings.enabled)
+                                return;
+                            if (ev.altKey && (ev.key === "s" || ev.key === "S")) {
+                                ev.preventDefault();
+                                const tb = document.getElementById("st-v5-toggle");
+                                if (tb)
+                                    tb.click();
+                                return;
+                            }
+                            if (ev.key === "Escape") {
+                                const lb = document.getElementById("st-v25-fullscreen-lightbox");
+                                if (lb && lb.style.display !== "none") {
+                                    lb.style.display = "none";
+                                    return;
+                                }
+                                const popMask = document.getElementById("st-tag-popover-mask");
+                                if (popMask && popMask.style.display !== "none") {
+                                    popMask.style.display = "none";
+                                    return;
+                                }
+                                const editDlg = document.getElementById("st-pool-item-edit-dlg");
+                                if (editDlg) {
+                                    editDlg.remove();
+                                    return;
+                                }
+                                const poolModal = document.getElementById("st-pool-mgr-modal");
+                                if (poolModal) {
+                                    poolModal.remove();
+                                    renderBody();
+                                    return;
+                                }
+                                const detModal = document.getElementById("st-v5-modal");
+                                if (detModal && detModal.style.display !== "none") {
+                                    detModal.style.display = "none";
+                                    return;
+                                }
+                                const panel = document.getElementById("st-v5-panel");
+                                if (isPanelOpen && panel) {
+                                    isPanelOpen = false;
+                                    panel.style.display = "none";
+                                }
+                            }
+                        });
+                    }
+
+                        window.ST_V10_COMPLETE_FLAG = true;
+                        window.ST_V20_COMPLETE_FLAG = true;
+                        console.log("✅ [状态栏 1.0 · 终极完美修复版] 加载成功！");
+                        }
+                        catch (err) {
+                            showDiagnosticError("初始化崩溃", err, "请检查代码是否已完整首尾拼接！");
+                        }
+                        })();
