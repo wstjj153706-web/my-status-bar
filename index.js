@@ -14192,7 +14192,6 @@ ${btnSchemaJsonLines}
                     }
 
                     // 同时从聊天缓存、按钮详情和当前聊天前缀中恢复相册挂载
-                    await restorePartImagesFromGallery(false);
 
                     latestStatus = getFallbackData();
                     renderBody();
