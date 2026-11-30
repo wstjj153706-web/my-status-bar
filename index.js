@@ -1862,65 +1862,10 @@
                 // localStorage 写满时，绝对不能把 reusableImgPool 写成空数组。
                 // 图池元数据已经由 syncPoolMetaToIDB() 保存到 IndexedDB，
                 // 这里保留当前内存状态，等待下一次成功写入。
-                console.warn("[状态栏1.0] localStorage 已满，跳过本次配置写入，保留 IndexedDB 图池数据。", e);
-            }
-
-            同时，把 syncPoolMetaToIDB()改成返回 Promise，方便恢复时等待：
-            async function syncPoolMetaToIDB() {
-                if (!Array.isArray(userSettings.reusableImgPool)) {
-                    userSettings.reusableImgPool = [];
-                }
-
-                const cleanCopy = JSON.parse(JSON.stringify(userSettings.reusableImgPool));
-                const db = await openImageDB();
-
-                const tx = db.transaction(IDB_META_STORE, "readwrite");
-                tx.objectStore(IDB_META_STORE).put(cleanCopy, "master_pool_meta_v2");
-
-                await new Promise((resolve, reject) => {
-                    tx.oncomplete = resolve;
-                    tx.onerror = () => reject(tx.error || new Error("图池元数据写入失败"));
-                    tx.onabort = () => reject(tx.error || new Error("图池元数据事务中止"));
-                });
-
-                try {
-                    const ctx = safeCtx();
-                    if (ctx?.extensionSettings) {
-                        ctx.extensionSettings[EXT_ID] = ctx.extensionSettings[EXT_ID] || {};
-                        ctx.extensionSettings[EXT_ID].poolMetaBackupV3 = cleanCopy.map(p => ({
-                                    id: p.id,
-                                    dbKey: p.dbKey,
-                                    diskPath: p.diskPath,
-                                    fp: p.fp,
-                                    editKey: p.editKey,
-                                    stageNum: p.stageNum,
-                                    isPureClean: p.isPureClean,
-                                    hasCum: p.hasCum,
-                                    isDuoSex: p.isDuoSex,
-                                    universalMode: p.universalMode,
-                                    charName: p.charName,
-                                    dna: p.dna,
-                                    fullDna: p.fullDna,
-                                    skinDna: p.skinDna,
-                                    speciesSig: p.speciesSig,
-                                    partScopeSig: p.partScopeSig,
-                                    wearSig: p.wearSig,
-                                    microStateSig: p.microStateSig,
-                                    aiVisionChecked: Boolean(p.aiVisionChecked),
-                                    manualLocked: Boolean(p.manualLocked),
-                                    lockedTraits: p.lockedTraits,
-                                    goldenSnap: p.goldenSnap
-                                }));
-
-                        if (typeof ctx.saveSettingsDebounced === "function") {
-                            ctx.saveSettingsDebounced();
-                        }
-                    }
-                } catch (e) {
-                    console.warn("[状态栏1.0] 服务端图池轻量备份失败:", e);
-                }
-
-                return cleanCopy.length;
+                console.warn(
+                    "[状态栏1.0] localStorage 已满，跳过本次配置写入，保留 IndexedDB 图池数据。",
+                    e
+                );
             }
         }
 
